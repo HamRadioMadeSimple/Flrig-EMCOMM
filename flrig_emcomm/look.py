@@ -24,7 +24,8 @@ THEMES = {
                   warn="#f2b01e", warn_fg="#1d1400", warn_act="#ffc845",
                   info="#2563eb", info_fg="#ffffff", info_act="#3b7bff",
                   ai="#6d4fc2", ai_fg="#ffffff", ai_act="#8366d6",
-                  clear="#c2410c", clear_fg="#ffffff", clear_act="#dc5a1a"),
+                  clear="#c2410c", clear_fg="#ffffff", clear_act="#dc5a1a",
+                  note_bg="#fff7ed", note_line="#fdba74", note_fg="#3a4452"),
     "dark": dict(bg="#101318", fg="#f7f9fc", field="#0f1626", alt="#25395f", head="#222e44",
                  head_fg="#e6ebf2", head_border="#55647e", input="#2b3649", input_border="#5f6e88", button="#2a313d", active="#3b4453", border="#2c3646",
                  select="#2563eb", selfg="#ffffff", muted="#c2cad5", fav="#f5c451", outrange="#8d9ab0",
@@ -36,7 +37,8 @@ THEMES = {
                  warn="#f2b01e", warn_fg="#1d1400", warn_act="#ffc845",
                  info="#2563eb", info_fg="#ffffff", info_act="#3b7bff",
                  ai="#6d4fc2", ai_fg="#ffffff", ai_act="#8366d6",
-                 clear="#c2410c", clear_fg="#ffffff", clear_act="#dc5a1a"),
+                 clear="#c2410c", clear_fg="#ffffff", clear_act="#dc5a1a",
+                 note_bg="#2a1f14", note_line="#c2410c", note_fg="#e8dccf"),
 }
 
 

@@ -112,6 +112,44 @@ class MainWindow(unittest.TestCase):
         loaded, _ = self.stations.load_data()
         self.assertTrue(any(x["freq_hz"] == 15_000_000 for t in loaded["tabs"] for x in t["entries"]))
 
+    def test_empty_note(self):
+        """An empty table says why (search, no Reach set, no location) and offers Clear Search."""
+        from flrig_emcomm.app import App
+        app = App()
+        try:
+            self.pump(app, 300)
+            app.go_to_view(1)                       # All Stations
+            v = app.views[1]
+            self.pump(app, 200)
+            self.assertFalse(v["note"].winfo_ismapped())
+            app.search_var.set("zzzz")
+            self.pump(app, 300)
+            self.assertTrue(v["note"].winfo_ismapped())
+            self.assertIn('matches "zzzz"', v["note_text"].cget("text"))
+            self.assertTrue(v["note_btn"].winfo_ismapped())
+            app.clear_filters()
+            self.pump(app, 300)
+            self.assertFalse(v["note"].winfo_ismapped())
+            # a list with no Reach and no locations, like an imported ARRL net list
+            for t in app.data["tabs"]:
+                for e in t["entries"]:
+                    e["scope"], e["lat"], e["lon"] = "", None, None
+            app.reach_var.set("National")
+            app.refresh_all()
+            self.pump(app, 300)
+            self.assertIn("Reach only finds stations that have a Reach set",
+                          v["note_text"].cget("text"))
+            app.reach_var.set("Within 100 mi")
+            app.refresh_all()
+            self.pump(app, 300)
+            self.assertIn("needs a location", v["note_text"].cget("text"))
+            v["note_btn"].invoke()                  # Clear Search on the note
+            self.pump(app, 300)
+            self.assertEqual(app.reach_var.get(), "Any reach")
+            self.assertFalse(v["note"].winfo_ismapped())
+        finally:
+            app.on_close()
+
     def test_busy_flrig(self):
         """A slow flrig (busy with another program) doesn't flicker 'not connected':
         two missed readings are ignored, the third shows it, and it comes back by itself."""

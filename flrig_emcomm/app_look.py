@@ -145,6 +145,10 @@ class LookMixin:
                      selectforeground=p["selfg"], insertcolor=p["fg"], arrowcolor=p["fg"],
                      focuscolor=p["select"], font=ui)
         st.map(".", foreground=[("disabled", p["muted"])])
+        # the "No stations match" note over an empty table
+        st.configure("NoteTitle.TLabel", background=p["note_bg"], foreground=p["fg"],
+                     font=f(12, face=look.UI_BOLD))
+        st.configure("Note.TLabel", background=p["note_bg"], foreground=p["note_fg"], font=f(10))
 
         # buttons: bold, flat, roomy; coloured ones for the main actions
         st.configure("TButton", background=p["button"], foreground=p["fg"], font=bold,

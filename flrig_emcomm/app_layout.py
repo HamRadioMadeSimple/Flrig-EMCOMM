@@ -344,6 +344,15 @@ class LayoutMixin:
             tree.bind("<Motion>", self._tip_motion)
             tree.bind("<Leave>", lambda ev: self._tip_hide())
             v["tree"] = tree
+            # "No stations match" note over the empty table (refresh_view shows / hides it)
+            note = tk.Frame(frame, highlightthickness=1, padx=24, pady=16)
+            v["note"] = note
+            v["note_title"] = ttk.Label(note, text="No stations match", style="NoteTitle.TLabel")
+            v["note_title"].pack()
+            v["note_text"] = ttk.Label(note, style="Note.TLabel", wraplength=560, justify="center")
+            v["note_text"].pack(pady=(8, 10))
+            v["note_btn"] = ttk.Button(note, text="\u2715 Clear Search", style="Clear.TButton",
+                                       command=self.clear_filters, cursor="hand2")
             self.nb.add(frame, text=v["label"])
             v["frame"] = str(frame)
             btn = ttk.Button(self.tabbar, text=v["label"], style="Tab.TButton",

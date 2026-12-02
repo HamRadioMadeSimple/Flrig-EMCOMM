@@ -260,6 +260,65 @@ class ListMixin:
         if "btn" in v:
             v["btn"].configure(text=text)
         v["shown"], v["total"] = len(rows), total
+        self._empty_note(v, rows)
+
+    def _empty_note(self, v, rows):
+        """Over an empty table: why nothing shows, and the way back."""
+        note = v.get("note")
+        if note is None:
+            return
+        if rows:
+            note.place_forget()
+            return
+        title, text, can_clear = self._empty_reason(v)
+        p = self.pal
+        note.configure(bg=p["note_bg"], highlightbackground=p["note_line"],
+                       highlightcolor=p["note_line"])
+        v["note_title"].configure(text=title)
+        v["note_text"].configure(text=text)
+        if can_clear:
+            v["note_btn"].pack()
+        else:
+            v["note_btn"].pack_forget()
+        note.place(relx=0.5, y=60, anchor="n")
+        note.lift()
+
+    def _empty_reason(self, v):
+        """(title, text, show Clear Search) for a view with nothing to show."""
+        everything = [e for _, _, e in self.rows_for(v)]
+        n = len(everything)
+        where = f"the {v['label']} tab" if v["kind"] == "tab" else self.cur_list_name()
+        if not n:
+            if v["kind"] == "fav":
+                return ("No favorites yet", "Highlight a station and click \u2605 Favorite (or press F) "
+                        "to put it here.", False)
+            return (f"{'This tab' if v['kind'] == 'tab' else where} is empty",
+                    "Add a station with + Add\u2026, or bring some in with Import / Export\u2026 or "
+                    "AI Import\u2026.", False)
+        stations = f"{n} station{'' if n == 1 else 's'}"
+        reach = self.reach_var.get()
+        if reach in SCOPES and not any(e["scope"] for e in everything):
+            return ("No stations match",
+                    f"Reach only finds stations that have a Reach set, and none of the {stations} "
+                    f"on {where} {'does' if n == 1 else 'do'}. Set it for a station with Edit\u2026, "
+                    f"or clear the filters.", True)
+        if reach.startswith("Within") and all(self.dist(e) is None for e in everything):
+            return ("No stations match",
+                    f"\"{reach}\" needs a location, and none of the {stations} on {where} "
+                    f"{'has' if n == 1 else 'have'} one. Add coordinates with Edit\u2026, or clear the "
+                    f"filters.", True)
+        parts = []
+        band = self.band_var.get()
+        if band and band != "All bands":
+            parts.append(f"on {band}")
+        if reach not in ("", "Any reach"):
+            parts.append(f"with Reach {reach}" if reach in SCOPES else reach.lower())
+        words = self.search_var.get().strip()
+        tail = f" matches \"{words}\"" if words else " is left"
+        tip = ("Try another band or a shorter search, or clear the filters." if words
+               else "Try another band or Reach, or clear the filters.")
+        return ("No stations match", f"Nothing {' '.join(parts)}{tail} of the {stations} on {where}. "
+                f"{tip}".replace("Nothing  ", "Nothing "), True)
 
     def refresh_all(self, keep=None):
         self.reindex()
