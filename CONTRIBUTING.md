@@ -11,7 +11,7 @@ Open an issue with:
 
 ## Running from source
 
-Python 3.8+ with Tk, nothing else. No radio needed for testing: start the pretend flrig first.
+Python 3.9+ with Tk, nothing else. No radio needed for testing: start the pretend flrig first.
 
 ```
 python3 tests/fake_flrig.py      # in one terminal: a pretend radio on port 12345
@@ -39,7 +39,7 @@ The full picture (how the parts fit, the data file, upgrades, builds) is in [ARC
 | `app_rig.py` | Tuning: background worker, ATU, rig and home settings |
 | `app_look.py` | Themes, text size, frequency display format |
 | `desktop.py` | Desktop/menu icons, hiding the Windows console |
-| `entry_dialog.py`, `import_dialog.py` | The Add/Edit and Import windows |
+| `entry_dialog.py`, `import_dialog.py` | The Add/Edit, Import / Export and AI Import windows |
 | `rig.py` | Talking to flrig (XML-RPC) |
 | `stations.py` | Loading, saving and upgrading the station list |
 | `importer.py` | AI prompt builder and the CSV / AI-reply reader |
@@ -74,6 +74,6 @@ Please keep these unless there's a good reason (open an issue first):
 
 ## Making a release
 
-Update `APP_VERSION` in `flrig_emcomm/__init__.py` and `CHANGELOG.md`, then push a tag like `v1.19`. GitHub builds the Windows installer and the Linux .tar.gz and AppImage, and publishes the release with that version's CHANGELOG section as its notes. The user guides are PDFs in `docs/`; their Word masters are kept outside the repository.
+Update `APP_VERSION` in `flrig_emcomm/__init__.py` and `CHANGELOG.md`, then push a tag like `v1.21`. GitHub builds the Windows installer and the Linux .tar.gz and AppImage, and publishes the release with that version's CHANGELOG section as its notes. The user guides are PDFs in `docs/`; their Word masters are kept outside the repository.
 
 To build by hand: double-click `build_windows.bat` on Windows, or run `bash build_linux.sh` on Linux.

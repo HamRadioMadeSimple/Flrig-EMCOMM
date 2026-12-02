@@ -1,6 +1,5 @@
 """Building the main window: header, toolbars, menus, tab buttons, Hotkeys box."""
 
-import sys
 import tkinter as tk
 from datetime import datetime, timezone
 from tkinter import ttk
@@ -12,7 +11,9 @@ from .freq import FREQ_FMT, FREQ_FORMATS, fmt_readout
 from .geo import DIST_CHOICES, SCOPES
 from .hotkeys import SHORTCUTS
 from .look import TEXT_SIZES, THEMES, fit_on_monitor, set_titlebar_dark
-from .paths import FROZEN
+from .schedtime import TARGETS as SCHED_TARGETS
+from .app_lists import NEW_LIST_ITEM
+from .stations import NORMAL_LIST
 
 
 class LayoutMixin:
@@ -21,17 +22,9 @@ class LayoutMixin:
         mb = tk.Menu(self)
         self.menus.append(mb)
         m = tk.Menu(mb, tearoff=False)
-        m.add_command(label="Import stations (AI list or CSV)…", command=self.open_import,
-                      accelerator="Ctrl+I")
-        m.add_command(label="Export CSV…", command=self.export_csv)
-        if sys.platform == "win32" or sys.platform.startswith("linux"):
-            m.add_separator()
-            m.add_command(label="Create desktop shortcut", command=self.make_shortcut)
-            if FROZEN:
-                self.auto_sc_var = tk.BooleanVar(
-                    value=self.data["settings"].get("auto_shortcut", True))
-                m.add_checkbutton(label="Keep a desktop icon", variable=self.auto_sc_var,
-                                  command=self.toggle_auto_shortcut)
+        m.add_command(label="AI Import…", command=self.open_ai_import)
+        m.add_command(label="Import / Export…", command=self.open_import, accelerator="Ctrl+I")
+        m.add_command(label="Export…", command=self.export_csv)
         m.add_separator()
         m.add_command(label="Reset usage counts", command=self.reset_usage)
         m.add_separator()
@@ -42,7 +35,8 @@ class LayoutMixin:
         m = tk.Menu(mb, tearoff=False)
         m.add_command(label="Add station…", command=self.add_entry, accelerator="Ctrl+N")
         m.add_command(label="Add current rig frequency…", command=self.add_current)
-        m.add_command(label="Import stations…", command=self.open_import, accelerator="Ctrl+I")
+        m.add_command(label="Import / Export…", command=self.open_import, accelerator="Ctrl+I")
+        m.add_command(label="AI Import…", command=self.open_ai_import)
         m.add_command(label="Edit…", command=self.edit_selected, accelerator="F2")
         m.add_command(label="Clone station (new frequency)…", command=self.clone_selected,
                       accelerator="Ctrl+D")
@@ -67,6 +61,13 @@ class LayoutMixin:
                                command=lambda v=val: self.set_freq_format(v))
         m.add_cascade(label="Frequency display", menu=fm)
         self.menus.append(fm)
+        tm = tk.Menu(m, tearoff=False)
+        self.sched_tz_var = tk.StringVar(value=self.data["settings"].get("sched_tz", "local"))
+        for val, label in SCHED_TARGETS:
+            tm.add_radiobutton(label=label, value=val, variable=self.sched_tz_var,
+                               command=lambda v=val: self.set_sched_tz(v))
+        m.add_cascade(label="Schedule times", menu=tm)
+        self.menus.append(tm)
         mb.add_cascade(label="Station", menu=m)
         self.menus.append(m)
 
@@ -88,6 +89,10 @@ class LayoutMixin:
         mb.add_cascade(label="Tabs", menu=m)
         self.menus.append(m)
 
+        self.lists_menu = tk.Menu(mb, tearoff=False, postcommand=self._fill_lists_menu)
+        mb.add_cascade(label="Lists", menu=self.lists_menu)
+        self.menus.append(self.lists_menu)
+
         m = tk.Menu(mb, tearoff=False)
         m.add_command(label="flrig connection…", command=self.connection_settings)
         m.add_command(label="Rig frequency range…", command=self.range_settings)
@@ -97,11 +102,14 @@ class LayoutMixin:
                       accelerator="Ctrl+T")
         m.add_command(label="Show the station on the rig", command=self.goto_rig_station,
                       accelerator="Ctrl+G")
+        self.follow_var = tk.BooleanVar(value=self.data["settings"].get("follow_rig", True))
+        m.add_checkbutton(label="Follow the rig (show the station you tune the radio to)",
+                          variable=self.follow_var, command=self.toggle_follow_rig)
         mb.add_cascade(label="Rig", menu=m)
         self.menus.append(m)
 
         m = tk.Menu(mb, tearoff=False)
-        for label, val in (("Light", "light"), ("Dark", "dark"), ("Follow system setting", "system")):
+        for label, val in (("Light", "light"), ("Dark", "dark")):
             m.add_radiobutton(label=label, value=val, variable=self.theme_var,
                               command=lambda v=val: self.set_theme(v))
         m.add_separator()
@@ -145,14 +153,18 @@ class LayoutMixin:
         self.lbl_host = pair("Host:", st["host"])
         self.lbl_port = pair("Port:", str(st["port"]))
         self.lbl_utc = pair("UTC:", "--:--:--", width=8)
-        self.theme_btn = ttk.Button(hdr, text="", style="Hdr.TButton", command=self.toggle_theme)
-        self.theme_btn.pack(side="right")
+        self.theme_switch = tk.Canvas(hdr, highlightthickness=0, bd=0, cursor="hand2")
+        self.theme_switch.pack(side="right")
+        self.theme_switch.bind("<Button-1>", self._on_theme_switch)
         self._tick_utc()
 
         panel = ttk.Frame(self, padding=(12, 10, 12, 8))
         panel.pack(fill="x")
+        # fixed width (fits 146.520.000 MHz), right-aligned like a rig's display, so the box
+        # doesn't change size as the frequency or format changes
         self.lbl_freq = tk.Label(panel, text=fmt_readout(0), font=(look.MONO, 26, "bold"),
-                                 padx=16, pady=2, bd=0, highlightthickness=1)
+                                 width=15, anchor="e", padx=16, pady=2, bd=0,
+                                 highlightthickness=1)
         self.lbl_freq.pack(side="left")
         self.lbl_mode = ttk.Label(panel, text="", style="Mode.TLabel")
         self.lbl_mode.pack(side="left", padx=18)
@@ -173,12 +185,13 @@ class LayoutMixin:
     def _build_toolbars(self):
         bar = ttk.Frame(self, padding=(12, 0, 12, 6))
         bar.pack(fill="x")
-        for text, cmd, style in (("Set Rig ▶", self.tune_selected, "Go.TButton"),
+        for text, cmd, style in (("Launch ▶", self.tune_selected, "Go.TButton"),
                                  ("＋ Add…", self.add_entry, "TButton"),
                                  ("Add current", self.add_current, "TButton"),
                                  ("Edit…", self.edit_selected, "TButton"),
                                  ("★ Favorite", self.toggle_fav_selected, "TButton"),
-                                 ("Import…", self.open_import, "Info.TButton"),
+                                 ("AI Import…", self.open_ai_import, "AI.TButton"),
+                                 ("Import / Export…", self.open_import, "Info.TButton"),
                                  ("Delete", self.delete_selected, "Stop.TButton")):
             ttk.Button(bar, text=text, command=cmd, style=style).pack(side="left", padx=(0, 6))
         self.up_btn = ttk.Button(bar, text="▲ Move up", command=lambda: self.move_selected(-1))
@@ -190,28 +203,27 @@ class LayoutMixin:
                 "Move the highlighted station up or down in this tab (Ctrl+↑ / Ctrl+↓). "
                 "The tab switches to 'Custom order' so your arrangement sticks."))
             b.bind("<Leave>", lambda ev: self._update_status_count())
-        ttk.Label(bar, text="Shared on 2+ tabs", style="Shared.TLabel"
-                  ).pack(side="right", padx=(12, 0))
-        ttk.Label(bar, text="Double-click = set rig",
-                  style="Muted.TLabel").pack(side="right", padx=12)
 
         find = ttk.Frame(self, padding=(12, 0, 12, 8))
         find.pack(fill="x")
+        self.list_lbl = ttk.Label(find, text="List:", style="Key.TLabel")
+        self.list_lbl.pack(side="left")
+        self.list_cb = ttk.Combobox(find, textvariable=self.list_var, state="readonly", width=16,
+                                    values=self.list_names() + [NEW_LIST_ITEM])
+        self.list_cb.pack(side="left", padx=(4, 12))
+        self.list_cb.bind("<<ComboboxSelected>>", lambda ev: self.on_list_box())
         ttk.Label(find, text="Search:", style="Key.TLabel").pack(side="left")
         self.search_entry = ttk.Entry(find, textvariable=self.search_var, width=22,
                                       style="Search.TEntry")
-        self.search_entry.pack(side="left", padx=(4, 2))
+        self.search_entry.pack(side="left", padx=(4, 14))
         self.search_entry.bind("<Return>", self._search_enter)
         self.search_entry.bind("<Down>", lambda ev: self._focus_first_row(tune=False))
         self.search_entry.bind("<Escape>", lambda ev: self.search_var.set(""))
-        ttk.Button(find, text="✕", width=3, command=lambda: self.search_var.set("")
-                   ).pack(side="left")
-        ttk.Label(find, text="e.g. 7.268 · Thu · country",
-                  style="Muted.TLabel").pack(side="left", padx=(6, 10))
-        ttk.Label(find, text="Band:", style="Key.TLabel").pack(side="left")
-        self.band_cb = ttk.Combobox(find, textvariable=self.band_var, state="readonly", width=9)
-        self.band_cb.pack(side="left", padx=(4, 10))
-        self.band_cb.bind("<<ComboboxSelected>>", lambda ev: self.refresh_all())
+        # the clear button sits inside the box, at its right end, only while there's text
+        self.search_clear = tk.Label(self.search_entry, text="✕", cursor="hand2", padx=4)
+        self.search_clear.bind("<Button-1>", lambda ev: (self.search_var.set(""),
+                                                         self.search_entry.focus_set()))
+        self.search_var.trace_add("write", lambda *a: self._show_search_clear())
         ttk.Label(find, text="Reach:", style="Key.TLabel").pack(side="left")
         self.reach_cb = ttk.Combobox(
             find, textvariable=self.reach_var, state="readonly", width=13,
@@ -226,6 +238,20 @@ class LayoutMixin:
                           lambda ev: self.set_sort(self.sort_var.get(), keep_dir=True))
         self.dir_btn = ttk.Button(find, text="↑", width=3, command=self.flip_sort)
         self.dir_btn.pack(side="left")
+        # grey while nothing is filtered; orange with a count once Search, Reach or a band is on
+        self.clear_btn = ttk.Button(find, text="\u2715 Clear Search", command=self.clear_filters,
+                                    state="disabled")
+        self.clear_btn.pack(side="left", padx=(12, 0))
+        # where distances are measured from; click to change (going portable)
+        self.home_chip = tk.Canvas(find, height=28, highlightthickness=0, bd=0, cursor="hand2")
+        self.home_chip.pack(side="left", padx=(14, 0))
+        self.home_chip.bind("<Button-1>", lambda ev: self.open_location())
+
+    def _show_search_clear(self):
+        if self.search_var.get():
+            self.search_clear.place(relx=1.0, x=-3, rely=0.5, anchor="e")
+        else:
+            self.search_clear.place_forget()
 
     def _build_ctx_menu(self):
         self.ctx = tk.Menu(self, tearoff=False)
@@ -249,7 +275,7 @@ class LayoutMixin:
         if len(ids) == 1:
             m.add_command(label=f"On tabs: {self.tabs_text(e, mark_home=True)}", state="disabled")
             m.add_separator()
-        m.add_command(label="Set rig to this station", command=self.tune_selected)
+        m.add_command(label="Launch this station", command=self.tune_selected)
         m.add_command(label="Toggle favorite", command=self.toggle_fav_selected)
         m.add_separator()
         m.add_command(label="Edit…", command=self.edit_selected)
@@ -270,6 +296,9 @@ class LayoutMixin:
             self.ctx_move.add_command(label=tab["name"], command=lambda i=i: self.move_to_tab(i))
         m.add_cascade(label="Change home tab", menu=self.ctx_move)
         m.add_command(label="Clone station (new frequency)…", command=self.clone_selected)
+        if self.active_list is not None:
+            m.add_separator()
+            m.add_command(label=f"Move to {NORMAL_LIST}", command=self.move_to_normal)
         m.add_separator()
         if v["kind"] == "tab" and all(self.by_id[i][0] != v["tab"] for i in ids):
             m.add_command(label=f"Remove from {v['label']} tab", command=self.delete_selected)
@@ -323,6 +352,9 @@ class LayoutMixin:
             btn.bind("<B1-Motion>", self._tab_motion)
             btn.bind("<ButtonRelease-1>", self._tab_release)
             v["btn"] = btn
+        # after the last tab: add a tab to the list being shown
+        self.new_tab_btn = ttk.Button(self.tabbar, text="+ New tab", style="TabAdd.TButton",
+                                      takefocus=False, cursor="hand2", command=self.new_tab)
         self.refresh_all()
         if select is not None:
             self.nb.select(min(select, len(self.views) - 1))

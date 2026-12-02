@@ -32,13 +32,20 @@ class Frequencies(unittest.TestCase):
     def test_display_formats(self):
         try:
             freq.FREQ_FMT["value"] = "khz"
-            self.assertEqual(freq.fmt_disp(7_115_000), "7115.000")
-            self.assertEqual(freq.fmt_readout(7_115_000), "7,115.000 kHz")
+            self.assertEqual(freq.fmt_disp(7_153_000), "7153")
+            self.assertEqual(freq.fmt_disp(10_100_800), "10100.8")
+            self.assertEqual(freq.fmt_readout(7_153_000), "7153 kHz")
+            self.assertEqual(freq.fmt_readout(14_467_250), "14467.25 kHz")
+            self.assertEqual(freq.fmt_disp(146_520_000), "146.52 MHz")
             freq.FREQ_FMT["value"] = "mhz"
-            self.assertEqual(freq.fmt_disp(7_115_000), "7.115000")
-            freq.FREQ_FMT["value"] = "rig"
-            self.assertEqual(freq.fmt_disp(7_115_000), "7.115.000")
+            self.assertEqual(freq.fmt_disp(7_153_000), "7.153.000")
+            self.assertEqual(freq.fmt_readout(7_153_000), "7.153.000 MHz")
             self.assertEqual(freq.fmt_readout(0), "--.---.--- MHz")
+            freq.FREQ_FMT["value"] = "rig"          # old setting name, same look
+            self.assertEqual(freq.fmt_disp(7_115_000), "7.115.000")
+            # typing the rig style back in reads it as MHz
+            self.assertEqual(freq.parse_freq_to_hz("7.153.000"), 7_153_000)
+            self.assertEqual(freq.parse_freq_to_hz("14.467.250 MHz"), 14_467_250)
         finally:
             freq.FREQ_FMT["value"] = "khz"
 
@@ -113,7 +120,7 @@ class StationLists(unittest.TestCase):
                     "comment": "MFSK32 (FLDIGI)"}]}]}
         data = copy.deepcopy(old)
         notes = stations.upgrade_data(data)
-        self.assertEqual(data["version"], 9)
+        self.assertEqual(data["version"], 10)
         tabs = {t["name"]: [e["name"] for e in t["entries"]] for t in data["tabs"]}
         self.assertEqual(tabs["Nets-V"], ["Tar Heel Net"])
         self.assertEqual(tabs["Nets-D"], ["MAGNET MR04", "AmRRON Local"])
@@ -218,3 +225,207 @@ class ImportDecisions(unittest.TestCase):
         self.assertEqual(importer.import_message(3, {"AM": 2, "CW": 1}, 1),
                          "Imported 3 new stations: 2 into AM, 1 into CW; updated 1 existing station.")
         self.assertEqual(importer.import_message(0, {}, 2), "Updated 2 existing stations.")
+
+
+class NamedLists(unittest.TestCase):
+    """v10: named lists beside My List, and moving stations into My List."""
+
+    def test_move_entries(self):
+        normal = [{"name": "CW", "id": "n1", "entries": [
+            stations.normalize_entry({"freq_hz": 7_046_000, "name": "Century Club"})]}]
+        nets_v = {"name": "Nets-V", "id": "s1", "entries": [
+            stations.normalize_entry({"id": "a", "freq_hz": 3_905_000, "name": "Net A"}),
+            stations.normalize_entry({"id": "b", "freq_hz": 7_200_000, "name": "Net B"})]}
+        cw = {"name": "cw", "id": "s2", "entries": [
+            stations.normalize_entry({"id": "c", "freq_hz": 7_046_000, "name": "century club"}),
+            stations.normalize_entry({"id": "d", "freq_hz": 7_050_000, "name": "Net D",
+                                      "also": ["s1"]})]}
+        special = [nets_v, cw]
+        moved, already = stations.move_entries(special, {"a", "c", "d"}, normal)
+        self.assertEqual(moved, {"Nets-V": 1, "CW": 1})
+        self.assertEqual(already, 1)                       # c: already in My List
+        self.assertEqual([e["id"] for e in nets_v["entries"]], ["b"])
+        self.assertEqual([e["id"] for e in cw["entries"]], ["c"])   # left where it was
+        self.assertEqual([t["name"] for t in normal], ["CW", "Nets-V"])  # Nets-V made
+        moved_d = next(e for e in normal[0]["entries"] if e["id"] == "d")
+        self.assertEqual(moved_d["also"], [])              # links to the old list dropped
+
+    def test_old_file_gets_lists(self):
+        d = stations.default_data()
+        del d["special_lists"]
+        d["version"] = 9
+        stations.upgrade_data(d)
+        self.assertEqual(d["special_lists"], [])
+        self.assertEqual(d["version"], 10)
+
+
+class ScheduleTimes(unittest.TestCase):
+    """schedtime.convert: schedules typed in Eastern, shown in the viewer's zone."""
+
+    def setUp(self):
+        from datetime import date
+        from flrig_emcomm import schedtime
+        self.c = schedtime.convert
+        self.winter, self.summer = date(2026, 11, 30), date(2026, 7, 15)
+
+    def test_utc_and_days_move(self):
+        self.assertEqual(self.c("Mon, Wed, Fri 10:00 PM EDT / 9:00 PM EST", "utc", self.winter),
+                         "Tue, Thu, Sat 02:00 UTC")
+        self.assertEqual(self.c("Thu, Sat 11:00 PM EDT / 10:00 PM EST", "utc", self.summer),
+                         "Fri, Sun 03:00 UTC")
+        self.assertEqual(self.c("Weekdays 8:30 pm", "utc", self.winter), "Tue–Sat 01:30 UTC")
+
+    def test_eastern_and_zones(self):
+        self.assertEqual(self.c("0300 UTC Tue", "eastern", self.summer), "23:00 EDT Mon")
+        self.assertEqual(self.c("Sunday 2200Z", "eastern", self.winter), "Sunday 17:00 EST")
+        self.assertEqual(self.c("Wed 21:00 CT", "eastern", self.winter), "Wed 22:00 EST")
+
+    def test_ish_and_untouched(self):
+        self.assertEqual(self.c("9 PM-ish", "eastern", self.winter), "9:00 PM EST")
+        self.assertEqual(self.c("9 ish", "utc", self.winter), "14:00 UTC")
+        for text in ("24/7", "When needed", "Continuous", "Night, when activated", ""):
+            self.assertEqual(self.c(text, "utc", self.winter), text)
+        self.assertEqual(self.c("7.268 MHz after 9 PM", "utc", self.winter),
+                         "7.268 MHz after 02:00 UTC")
+
+    def test_daylight_dates(self):
+        from datetime import date
+        from flrig_emcomm.schedtime import us_daylight
+        self.assertFalse(us_daylight(date(2026, 3, 7)))
+        self.assertTrue(us_daylight(date(2026, 3, 8)))     # 2nd Sunday of March 2026
+        self.assertTrue(us_daylight(date(2026, 10, 31)))
+        self.assertFalse(us_daylight(date(2026, 11, 1)))   # 1st Sunday of November 2026
+
+
+class SpreadsheetImport(unittest.TestCase):
+    """Import reads .xlsx files (first sheet) and turns net kinds into radio modes."""
+
+    def make_xlsx(self, path):
+        import zipfile
+        ns = 'xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"'
+        rel = 'xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"'
+        with zipfile.ZipFile(path, "w") as z:
+            z.writestr("xl/workbook.xml", f'<workbook {ns} {rel}><sheets>'
+                       '<sheet name="Nets" sheetId="1" r:id="rId1"/></sheets></workbook>')
+            z.writestr("xl/_rels/workbook.xml.rels",
+                       '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/'
+                       'relationships"><Relationship Id="rId1" Target="worksheets/sheet1.xml" '
+                       'Type="x"/></Relationships>')
+            z.writestr("xl/sharedStrings.xml", f'<sst {ns}><si><t>Net Name</t></si>'
+                       '<si><t>Frequency (MHz)</t></si><si><t>Mode</t></si><si><t>Time</t></si>'
+                       '<si><t>Test Net</t></si><si><t>Voice</t></si></sst>')
+            z.writestr("xl/styles.xml", f'<styleSheet {ns}><cellXfs count="2"><xf numFmtId="0"/>'
+                       '<xf numFmtId="20"/></cellXfs></styleSheet>')
+            z.writestr("xl/worksheets/sheet1.xml", f'<worksheet {ns}><sheetData>'
+                       '<row r="1"><c r="A1" t="s"><v>0</v></c><c r="B1" t="s"><v>1</v></c>'
+                       '<c r="C1" t="s"><v>2</v></c><c r="D1" t="s"><v>3</v></c></row>'
+                       '<row r="2"><c r="A2" t="s"><v>4</v></c><c r="B2"><v>3.905</v></c>'
+                       '<c r="C2" t="s"><v>5</v></c><c r="D2" s="1"><v>0.875</v></c></row>'
+                       '</sheetData></worksheet>')
+
+    def test_xlsx_to_rows(self):
+        import tempfile
+        from flrig_emcomm.xlsxread import xlsx_to_csv
+        with tempfile.TemporaryDirectory() as tmp:
+            p = os.path.join(tmp, "nets.xlsx")
+            self.make_xlsx(p)
+            text = xlsx_to_csv(p)
+        self.assertEqual(text.splitlines()[1], "Test Net,3.905,Voice,21:00")
+        rows, err = importer.parse_station_table(text)
+        self.assertIsNone(err)
+        self.assertEqual((rows[0]["name"], rows[0]["freq_hz"], rows[0]["mode"], rows[0]["sched"]),
+                         ("Test Net", 3_905_000, "LSB", "21:00"))
+
+    def test_mode_words(self):
+        g = importer._guess_mode
+        self.assertEqual(g("VOICE", 14_300_000), "USB")
+        self.assertEqual(g("DATA", 7_078_000), "USB-D")
+        self.assertEqual(g("JS8CALL", 7_078_000), "USB-D")
+        self.assertEqual(g("RTTY", 14_080_000), "RTTY")       # a real rig mode stays
+        self.assertEqual(g("CW (SLOW)", 7_046_000), "CW")
+
+    def test_category_is_not_a_tab(self):
+        rows, _ = importer.parse_station_table("name,freq_khz,category\nX Net,3570,EMCOMM\n")
+        self.assertEqual(rows[0]["tab"], "")
+        self.assertIn("EMCOMM", rows[0]["comment"])
+
+
+class ScheduleRangesAndOrder(unittest.TestCase):
+    """Time ranges, plural day names, and sorting schedules in time order."""
+
+    def setUp(self):
+        from datetime import date
+        from flrig_emcomm import schedtime
+        self.s, self.winter = schedtime, date(2026, 11, 30)
+
+    def test_ranges(self):
+        c = self.s.convert
+        self.assertEqual(c("Thu 10:00–10:30 PM ET", "eastern", self.winter), "Thu 10:00–10:30 PM EST")
+        self.assertEqual(c("Thu 10:00–10:30 PM ET", "utc", self.winter), "Fri 03:00–03:30 UTC")
+        self.assertEqual(c("0200–0230Z Fri", "utc", self.winter), "02:00–02:30 UTC Fri")
+        self.assertEqual(c("Daily, 13:30–14:00 UTC", "eastern", self.winter), "Daily, 08:30–09:00 EST")
+
+    def test_plural_days_and_local(self):
+        c = self.s.convert
+        self.assertEqual(c("Thursdays, 23:30 ET", "utc", self.winter), "Fridays, 04:30 UTC")
+        self.assertEqual(c("Tuesdays, 19:30 Local (ET)", "eastern", self.winter),
+                         "Tuesdays, 19:30 EST (ET)")
+
+    def test_time_order(self):
+        texts = ["Fri 10:00 PM EST", "Mon 9:00 PM EST", "1st & 3rd Tue 8:00 PM EST", "Ongoing",
+                 "Thu 9:00-9:30 PM EST", "Daily 7:00 AM", "Tue 9:00 PM EST", "Sun 6:00 PM"]
+        got = sorted(texts, key=lambda t: self.s.sort_key(t, "eastern", self.winter))
+        self.assertEqual(got, ["Daily 7:00 AM", "Mon 9:00 PM EST", "1st & 3rd Tue 8:00 PM EST",
+                               "Tue 9:00 PM EST", "Thu 9:00-9:30 PM EST", "Fri 10:00 PM EST",
+                               "Sun 6:00 PM", "Ongoing"])
+
+
+class HomeAndPortable(unittest.TestCase):
+    """homeloc: home location, going portable, back home, recent places."""
+
+    def test_grid(self):
+        from flrig_emcomm.geo import latlon_to_grid, parse_location
+        self.assertEqual(latlon_to_grid(35.7796, -78.6382), "FM05")
+        self.assertEqual(latlon_to_grid(40.76, -111.89), "DN40")     # Salt Lake City
+        self.assertEqual(latlon_to_grid(38.57, -109.55), "DM58")     # Moab
+        self.assertEqual(latlon_to_grid(39.8283, -98.5795), "EM09")  # Lebanon, KS (default)
+        lat, lon = parse_location("FM05")
+        self.assertEqual(latlon_to_grid(lat, lon), "FM05")           # round trip
+
+    def test_portable_and_back(self):
+        from flrig_emcomm import homeloc
+        st = stations.default_settings()
+        homeloc.ensure(st)
+        self.assertFalse(st["home_set"])
+        self.assertTrue(homeloc.default_is_in_use(st))
+        self.assertTrue(homeloc.chip_text(st).startswith("Home (not set): EM09"))
+        homeloc.use_location(st, 35.7796, -78.6382, "Raleigh, NC", make_home=True)
+        self.assertEqual(homeloc.chip_text(st), "Home: FM05 · Raleigh, NC")
+        self.assertFalse(homeloc.is_portable(st))
+        homeloc.use_location(st, 38.57, -109.55, "Moab, UT")          # just while portable
+        self.assertTrue(homeloc.is_portable(st))
+        self.assertEqual(homeloc.chip_text(st), "Portable: DM58 · Moab, UT")
+        self.assertEqual(st["saved_home"]["label"], "Raleigh, NC")   # home kept
+        homeloc.back_home(st)
+        self.assertEqual(homeloc.chip_text(st), "Home: FM05 · Raleigh, NC")
+        self.assertEqual([p["label"] for p in st["recent_places"]], ["Moab, UT", "Raleigh, NC"])
+
+    def test_old_list_counts_as_set(self):
+        import json
+        import tempfile
+        d = stations.default_data()
+        d["settings"]["home_asked"] = True
+        del d["settings"]["home_set"]
+        del d["settings"]["saved_home"]
+        with tempfile.TemporaryDirectory() as tmp:
+            path = os.path.join(tmp, "l.json")
+            with open(path, "w") as f:
+                json.dump(d, f)
+            old = stations.DATA_FILE
+            stations.DATA_FILE = path
+            try:
+                data, _ = stations.load_data()
+            finally:
+                stations.DATA_FILE = old
+        self.assertTrue(data["settings"]["home_set"])                # no reminder for existing users
+        self.assertEqual(data["settings"]["saved_home"]["label"], data["settings"]["home_label"])

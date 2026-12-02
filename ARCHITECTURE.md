@@ -1,11 +1,11 @@
 # Flrig EMCOMM — Architecture
 
 How the program is built, for anyone (person or AI session) about to change it.
-Version 1.18, October 2026. Read this before touching code; keep it current when the structure changes.
+Version 1.21, December 2026. Read this before touching code; keep it current when the structure changes.
 
 ## 1. In one paragraph
 
-Flrig EMCOMM is a desktop station list that tunes a radio through **flrig**. It is plain **Python 3 (3.7+)** using only the standard library: **Tk/ttk** for the window and **xmlrpc.client** to talk to flrig. The same source runs on **Windows and Linux**. It is shipped as a Windows installer / one-file `.exe` and a Linux AppImage, built with **PyInstaller**. It is planned to be published as open source on **GitHub** under the **GNU GPL v3**.
+Flrig EMCOMM is a desktop station list that tunes a radio through **flrig**. It is plain **Python 3 (3.9+)** using only the standard library: **Tk/ttk** for the window and **xmlrpc.client** to talk to flrig. The same source runs on **Windows and Linux**. It is shipped as a Windows installer / one-file `.exe` and a Linux AppImage, built with **PyInstaller**. It is planned to be published as open source on **GitHub** under the **GNU GPL v3**.
 
 ```
                  ┌──────────────────────── App window (Tk) ────────────────────────┐
@@ -16,7 +16,7 @@ Flrig EMCOMM is a desktop station list that tunes a radio through **flrig**. It 
                  ┌─────────────── worker thread ────────┴──┐               ▼
                  │ sends newest job · polls rig every 1 s  │      flrig_stations.json
                  └──────────────┬──────────────────────────┘      (next to the program)
-                          rig.py (XML-RPC, 2 s timeout)
+                          rig.py (XML-RPC, 5 s timeout; offline after 3 misses)
                                 ▼
                     flrig  127.0.0.1:12345  ──CAT──▶  radio (IC-7300 …)
 ```
@@ -35,13 +35,19 @@ flrig-emcomm/
 │   ├── app.py                 class App(tk.Tk) = the mixins below + startup/shutdown
 │   ├── app_layout.py          LayoutMixin: header, toolbars, menus, tab bar, Hotkeys box, F1
 │   ├── app_list.py            ListMixin: fill table, filters, sort, clicks, details bar, comment pop-up
-│   ├── app_stations.py        StationsMixin: add/edit/clone/delete, ★/✔, move, export CSV
+│   ├── app_stations.py        StationsMixin: add/edit/clone/delete, ★/✔, move, export rows (CSV / .xlsx)
 │   ├── app_tabs.py            TabsMixin: new/rename/delete/drag tabs
+│   ├── app_lists.py           ListsMixin: My List + named lists (List box, Lists menu, move to Normal)
+│   ├── schedtime.py           schedule times shown in local / Eastern / UTC (display only; US DST rules built in)
+│   ├── app_location.py        LocationMixin: home chip, "Where are you?" strip, location window (portable)
+│   ├── homeloc.py             home / portable / recent places logic (no Tk; tested)
+│   ├── bandpills.py           round band "pill" buttons under the tabs (Canvas-drawn), grouped Ham / Broadcast
+│   ├── xlsxread.py            .xlsx: first sheet as CSV text for Import, one-sheet file for Export (zip + XML)
 │   ├── app_rig.py             RigMixin: tune, worker thread, ATU, rig + home settings
 │   ├── app_look.py            LookMixin: theme, text size, frequency format, all ttk styles
-│   ├── desktop.py             DesktopMixin: desktop/menu icons; hide_console_window()
+│   ├── desktop.py             hide_console_window() (the installers make the desktop and menu icons)
 │   ├── entry_dialog.py        Add / Edit / Clone window
-│   ├── import_dialog.py       Import window (AI prompt, paste, review, import)
+│   ├── import_dialog.py       Import / Export window (file import, export) and AI Import window
 │   ├── importer.py            prompt builder + CSV / Markdown / AI-reply reader
 │   ├── stations.py            load, save, upgrade the list; starter list
 │   ├── rig.py                 Flrig class (XML-RPC client)
@@ -55,6 +61,7 @@ flrig-emcomm/
 │   └── data/stations_default.json   starter list for new users
 ├── tests/                     test_core.py, test_gui.py, fake_flrig.py
 ├── build_windows.bat          → dist\FlrigEMCOMM.exe, output\FlrigEMCOMM_Setup_<ver>.exe
+├── FlrigEMCOMM.bat            test run from the code on Windows (own copy of the list in %APPDATA%\Flrig EMCOMM Test, via FLRIG_EMCOMM_DATA)
 ├── FlrigEMCOMM.spec           PyInstaller recipe (Windows one-file exe)
 ├── FlrigEMCOMM.iss            Inno Setup 6 installer script
 ├── build_linux.sh             → output/FlrigEMCOMM_Ver_<ver>_Linux.tar.gz (--appimage: also the AppImage)
@@ -64,9 +71,9 @@ flrig-emcomm/
 ├── packaging/linux_install.sh       installer inside the .tar.gz (POSIX sh): icons, old-version removal, start
 ├── requirements.txt           build tool only (pyinstaller); the app needs nothing
 ├── .github/workflows/         tests.yml (every push), release.yml (tag v* → builds + Release)
-├── docs/                      user guides only (PDF): user guide, features, Windows and Linux install
+├── docs/                      user guides only (PDF): user guide, Windows and Linux install
 ├── images/                    icon and screenshots shown on the README page
-├── extras/                    KW3KW_Station_List.csv (optional import, attached to each release)
+├── extras/                    KW3KW_Station_List.csv and more station lists (optional imports, attached to each release)
 └── README.md, ARCHITECTURE.md (this file), CHANGELOG.md, CONTRIBUTING.md, NOTICE.md, LICENSE (GPL-3.0)
 ```
 
@@ -88,12 +95,14 @@ app.py ─▶ app_*.py, desktop.py ─▶ entry_dialog, import_dialog ─▶ imp
 
 | State on `self` | Owner | Meaning |
 | --- | --- | --- |
-| `data` | app.py (load) | The whole list: `{"version", "settings", "tabs": [{"id","name","entries":[…]}]}` |
+| `data` | app.py (load) | The whole list: `{"version", "settings", "tabs": [{"id","name","entries":[…]}], "special_lists": [{"id","name","tabs":[…]}]}`. On disk `tabs` is always My List; while a named list is shown its tabs sit in `data["tabs"]` and `ListsMixin._data_to_save()` swaps them back for saving (data version 10) |
 | `views` | app_layout `_build_views` | One per tab button: Favorites, All Stations, then each tab. Each has `tree`, `kind` (`fav`/`all`/`tab`), `key`, `label` |
 | `by_id` | app_list `reindex` | station id → (tab index, station dict) |
 | `rig`, `rig_state`, `connected` | app_rig | flrig client, last readout, connection flag |
 | `tune_q`, `ui_q`, `stop_evt` | app.py / app_rig | worker queues and stop signal |
 | `pal`, `style` | app_look | current color palette and ttk styles |
+| `list_var`, `normal_tabs` | app_lists | the list shown (My List or a named list); My List's tabs while another list is shown |
+| `band_var`, `reach_var`, `search_var` | app_layout / app_list | the three filters; `filter_count()` drives the ✕ Clear Search button |
 
 **Views:** a hidden `ttk.Notebook` holds one page (Treeview) per view; the visible tab buttons are drawn by `_layout_tabbar`. A station lives in exactly one tab (its *home*); `also` lists extra tabs it is shown on (lavender rows). Favorites and All Stations are computed views, not stored tabs.
 
@@ -125,12 +134,13 @@ The log `flrig_emcomm.log` (200 KB, one backup) lives in the same folder; so do 
 
 **Station fields:** `id` (never changes), `freq_hz`, `mode`, `bw` (Hz or null), `name`, `sched` (US Eastern), `comment`, `location`, `lat`, `lon`, `scope` (Local/State/Region/National/International), `fav`, `rel` (✔ reliable), `uses`, `last_used`, `also` (tab ids).
 
-**Settings:** `host`, `port`, `rig_min_hz`, `rig_max_hz`, `theme`, `ui_scale`, `freq_format`, `geometry`, `maximized`, `sorts`, `view_orders`, `home_lat`, `home_lon`, `home_label`, `home_asked`, `import_preset`, `import_dist`, `import_tab`, `import_requests`, `shortcut_asked`, `auto_shortcut`, `shortcut_for`.
+**Settings:** `host`, `port`, `rig_min_hz`, `rig_max_hz`, `theme` (light / dark), `ui_scale`, `freq_format` (khz / mhz; an old `rig` means mhz), `sched_tz` (local / eastern / utc), `follow_rig`, `geometry`, `maximized`, `sorts`, `view_orders`, `home_lat`, `home_lon`, `home_label` (where distances are measured from now), `saved_home` (the home location; different = portable), `home_set`, `home_asked`, `recent_places`, `import_preset`, `import_dist`, `import_tab`, `import_requests`, `import_dir` (last folder for Import / Export), `export_format` (csv / xlsx). Old keys from 1.18 (`shortcut_asked`, `auto_shortcut`, `shortcut_for`) may remain in a file and are ignored.
 
 **Upgrades:** `stations.upgrade_data()` brings any older list up to the current version, step by step, and returns notes shown once. **Every change to what is saved needs a new version step here.** A missing settings key must mean "the old behavior".
 
 | Version | Step |
 | --- | --- |
+| 10 | Named lists: `special_lists` beside My List's `tabs` |
 | 9 | ✔ Reliable mark (`rel`) on every station |
 | 8 | "Nets" split into Nets-V (voice) and Nets-D (digital), with sorts, orders and shares moved |
 | 7 | "FM (10m)" → "10m FM"; empty FM Broadcast tab |
@@ -150,14 +160,13 @@ One code base. Anything platform-specific is wrapped (`sys.platform == "win32"` 
 | Area | Windows | Linux | Code |
 | --- | --- | --- | --- |
 | Fonts | Segoe UI / Semibold / Consolas | best installed (Ubuntu, Noto, Inter, DejaVu…), bold instead of semibold | `look.pick_fonts` |
-| Follow system theme | registry `AppsUseLightTheme` | `gsettings` color-scheme / gtk-theme | `look.windows_prefers_dark` |
 | Dark title bar | DWM attribute | n/a | `look.set_titlebar_dark` |
 | Monitor for dialogs | `MonitorFromWindow` | `xrandr --listmonitors` | `look.monitor_work_area` |
-| Desktop icon | PowerShell `.lnk` on the real Desktop (OneDrive aware) | `.desktop` file on Desktop + `~/.local/share/applications` | `desktop.py` |
+| Desktop and menu icons | made by the Inno Setup installer | made by `linux_install.sh` (menu entry + trusted desktop icon) | installers, not the app |
 | Console window | hidden when the .py is double-clicked (`--console` keeps it) | n/a | `desktop.hide_console_window` |
 | Dock grouping | — | Tk class `Flrigemcomm` = `StartupWMClass` | `App.__init__` |
 
-**Desktop icon rules:** the built program (`.exe` / AppImage) makes its own icon on first start and repairs it if the program moves (`settings.shortcut_for`), unless File > Keep a desktop icon is off, or the Windows installer put it there (`unins000.exe` next to the exe). Running from source asks once instead. Old "Flrig Station Manager" icons are removed.
+**Icons:** since 1.21 the app makes no desktop icons and asks no shortcut questions; the installers do it. **Linux release builds** must use a Python whose Tk has Xft (the distro's `python3-tk`); a portable Python's Tk falls back to blocky X11 fonts and shows symbols as boxes.
 
 ## 7. Building and releasing
 
@@ -179,8 +188,8 @@ No radio needed: `tests/fake_flrig.py` is a pretend flrig (XML-RPC on 127.0.0.1)
 python3 -m unittest discover -s tests -v        # on a Linux server: xvfb-run -a python3 -m unittest …
 ```
 
-- `test_core.py`: frequency typing and formats, bands, grid squares and distance, the import reader (AI reply, export round trip), starter list, upgrading a v7 list, save/load.
-- `test_gui.py`: opens the real window against the fake flrig; tunes WWV, toggles ★/✔, clones, switches frequency format, checks it was saved.
+- `test_core.py`: frequency typing and formats (kHz 7153 / MHz 7.153.000), bands, grid squares and distance, home / portable, schedule times, the import reader (AI reply, export round trip, .xlsx), starter list, upgrading old lists, named lists, save/load.
+- `test_gui.py` (class `MainWindow`): opens the real window against the fake flrig; tunes WWV, toggles ★/✔, clones, switches frequency format, Clear Search, a busy flrig (no "not connected" flicker), and the Import / Export and AI Import windows (export CSV and Excel and read them back, ☑ header, sorting, + New tab…, Check list / Back).
 
 GitHub runs these on every push (`tests.yml`). For visual changes also take screenshots in both themes.
 
@@ -192,4 +201,4 @@ GitHub runs these on every push (`tests.yml`). For visual changes also take scre
 - **Both platforms.** Wrap platform code; log, don't crash, when an optional step fails (`log.debug(..., exc_info=True)`).
 - **Widgets only on the Tk thread.** The worker talks to flrig and the queues, nothing else.
 - **Fonts and colors only in `apply_theme` / `THEMES`.**
-- **The user's design rules** (README/CONTRIBUTING): nothing changes the list behind the user's back, single click highlights / double-click tunes, no HF scanning, one green on-rig row, no popups for routine actions, out-of-range stations stay greyed, Schedule is US Eastern, dashboard look with strong contrast.
+- **The user's design rules** (README/CONTRIBUTING): nothing changes the list behind the user's back, single click highlights / double-click tunes, no HF scanning, one green on-rig row, no popups for routine actions, out-of-range stations stay greyed, Schedule is stored in US Eastern (shown in the chosen time zone), dashboard look with strong contrast.

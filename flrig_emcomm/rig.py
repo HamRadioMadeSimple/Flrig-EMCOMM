@@ -10,8 +10,13 @@ log = logging.getLogger(__name__)
 # ==========================================================================
 # flrig XML-RPC client
 # ==========================================================================
+# How long to wait for one flrig reply. flrig answers one program at a time, so while
+# another flrig client (RigPanel, WSJT-X, fldigi...) is mid-job a reply can take a few seconds.
+RPC_TIMEOUT_S = 5.0
+
+
 class TimeoutTransport(xmlrpc.client.Transport):
-    def __init__(self, timeout=2.0):
+    def __init__(self, timeout=RPC_TIMEOUT_S):
         super().__init__()
         self.timeout = timeout
 
@@ -31,7 +36,7 @@ class Flrig:
         with self.lock:
             self.url = f"http://{host}:{port}/RPC2"
             self.proxy = xmlrpc.client.ServerProxy(
-                self.url, transport=TimeoutTransport(2.0), allow_none=True)
+                self.url, transport=TimeoutTransport(RPC_TIMEOUT_S), allow_none=True)
             self.xcvr = None
 
     def call(self, method, *args):

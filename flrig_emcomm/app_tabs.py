@@ -18,7 +18,8 @@ class TabsMixin:
         return v["tab"]
 
     def new_tab(self):
-        name = simpledialog.askstring("New tab", "Tab name:", parent=self)
+        name = simpledialog.askstring("New tab", f"Name of the new tab in {self.cur_list_name()}:",
+                                      parent=self)
         if not name or not name.strip():
             return
         if name.strip().lower() in (n.lower() for n in self._tab_names()):
@@ -101,6 +102,11 @@ class TabsMixin:
             b.grid(row=row, column=col, padx=(0, 5), pady=(0, 5), sticky="w")
             col += 1
             used += w
+        add = getattr(self, "new_tab_btn", None)
+        if add is not None and add.winfo_exists():
+            if used and used + add.winfo_reqwidth() + 5 > width:
+                row, col = row + 1, 0
+            add.grid(row=row, column=col, padx=(6, 5), pady=(0, 5), sticky="w")
         self._mark_tab_buttons()
 
     def _tab_press(self, ev, frame):

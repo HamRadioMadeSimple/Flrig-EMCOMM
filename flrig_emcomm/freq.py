@@ -58,9 +58,15 @@ def fmt_khz(hz):
     return f"{hz / 1000:.3f}"
 
 
-# How frequencies are shown: Station > Frequency display
-FREQ_FORMATS = [("kHz   (7115.000)", "khz"), ("MHz   (7.115000)", "mhz"),
-                ("Rig style   (7.115.000)", "rig")]
+# How frequencies are shown: Station > Frequency display. kHz has no comma so it pastes
+# into logging software, rig-control boxes and spreadsheets; MHz reads like the rig.
+# (Older settings may say "rig", the old name of today's MHz style.)
+FREQ_FORMATS = [("kHz   (7153)", "khz"), ("MHz   (7.153.000)", "mhz")]
+
+
+def fmt_khz_plain(hz):
+    """kHz with no comma and only the decimals it needs: 7153, 10100.8, 14467.25"""
+    return f"{hz / 1000:.3f}".rstrip("0").rstrip(".")
 
 
 FREQ_FMT = {"value": "khz"}  # set from the saved settings when the app starts
@@ -73,26 +79,21 @@ def fmt_rig(hz):
 
 
 def fmt_disp(hz, unit=False):
-    """A frequency in the chosen format. kHz: HF as 7268.000, VHF/UHF as 101.5 MHz.
-    MHz: 7.268000. Rig style: 7.268.000. unit=True adds kHz/MHz."""
+    """A frequency in the chosen format. kHz: HF as 7153 (no comma), VHF/UHF as 101.5 MHz.
+    MHz: 7.153.000, like the rig. unit=True adds kHz/MHz."""
     style = FREQ_FMT["value"]
-    if style == "mhz":
-        return f"{hz / 1e6:.6f}" + (" MHz" if unit else "")
-    if style == "rig":
+    if style in ("mhz", "rig"):
         return fmt_rig(hz) + (" MHz" if unit else "")
     if hz >= 30_000_000:
         return f"{hz / 1e6:.4f}".rstrip("0").rstrip(".") + " MHz"
-    return fmt_khz(hz) + (" kHz" if unit else "")
+    return fmt_khz_plain(hz) + (" kHz" if unit else "")
 
 
 def fmt_readout(hz):
     """The big frequency readout at the top (dashes when the rig isn't connected)."""
     style = FREQ_FMT["value"]
     if not hz:
-        return {"khz": "--------.--- kHz", "mhz": "--.------ MHz",
-                "rig": "--.---.--- MHz"}[style]
-    if style == "khz":
-        return f"{hz / 1000:,.3f} kHz"
+        return "---- kHz" if style == "khz" else "--.---.--- MHz"
     return fmt_disp(hz, unit=True)
 
 
@@ -103,6 +104,11 @@ def parse_freq_to_hz(text, unit=None):
     t = str(text).strip().lower().replace(",", "").replace(" ", "")
     if not t:
         raise ValueError("Frequency is empty")
+    if t.count(".") == 2:                      # rig style 7.153.000 -> 7.153000 MHz
+        a, b, c = t.split(".")
+        t = f"{a}.{b}{c}"
+        if not t.endswith(("mhz", "m")):
+            t += "mhz"
     mult = None
     for suffix, m in (("mhz", 1000.0), ("khz", 1.0), ("hz", 0.001), ("m", 1000.0), ("k", 1.0)):
         if t.endswith(suffix):

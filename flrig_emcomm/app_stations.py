@@ -1,14 +1,14 @@
 """Adding, editing, cloning, deleting, marking and moving stations; export."""
 
 import csv
-from tkinter import filedialog
 from tkinter import messagebox
 
 from . import APP_NAME
 from .entry_dialog import EntryDialog
 from .freq import DEFAULT_MODES, fmt_disp, fmt_khz, parse_bw
 from .import_dialog import ImportDialog
-from .stations import normalize_entry
+from .xlsxread import write_xlsx
+from .stations import NORMAL_LIST, normalize_entry
 
 
 class StationsMixin:
@@ -308,26 +308,47 @@ class StationsMixin:
     CSV_FIELDS = ["tab", "frequency_khz", "mode", "bw", "name", "schedule", "comment",
                   "favorite", "uses", "also_on", "location", "lat", "lon", "scope", "reliable"]
 
+    def list_tabs(self, name):
+        """The tabs of a list by name (My List or a named list), shown or not."""
+        self._sync_lists()
+        if name == self.cur_list_name():
+            return self.data["tabs"]
+        if name == NORMAL_LIST:
+            return self.normal_tabs
+        return next(L["tabs"] for L in self.data["special_lists"] if L["name"] == name)
+
+    def export_rows(self, tabs, only=None):
+        """The rows Export writes (header first), every field: a whole list's tabs, or just
+        the tab `only`. Import reads them back, so this is also how to share or back up."""
+        names = {t["id"]: t["name"] for t in tabs}
+        rows = [list(self.CSV_FIELDS)]
+        for tab in tabs:
+            if only is not None and tab is not only:
+                continue
+            for e in tab["entries"]:
+                rows.append([tab["name"], fmt_khz(e["freq_hz"]), e["mode"], e["bw"] or "",
+                             e["name"], e["sched"], e["comment"],
+                             "yes" if e["fav"] else "", e["uses"] or "",
+                             " | ".join(names[t] for t in e["also"] if t in names),
+                             e["location"], "" if e["lat"] is None else e["lat"],
+                             "" if e["lon"] is None else e["lon"], e["scope"],
+                             "yes" if e["rel"] else ""])
+        return rows
+
+    @staticmethod
+    def write_export(path, rows, sheet_name="Stations"):
+        if path.lower().endswith(".xlsx"):
+            write_xlsx(path, rows, sheet_name)
+        else:
+            with open(path, "w", newline="", encoding="utf-8") as f:
+                csv.writer(f).writerows(rows)
+
     def export_csv(self):
-        path = filedialog.asksaveasfilename(parent=self, defaultextension=".csv",
-                                            filetypes=[("CSV files", "*.csv")],
-                                            initialfile="flrig_stations.csv")
-        if not path:
-            return
-        with open(path, "w", newline="", encoding="utf-8") as f:
-            w = csv.writer(f)
-            w.writerow(self.CSV_FIELDS)
-            for tab in self.data["tabs"]:
-                for e in tab["entries"]:
-                    w.writerow([tab["name"], fmt_khz(e["freq_hz"]), e["mode"], e["bw"] or "",
-                                e["name"], e["sched"], e["comment"],
-                                "yes" if e["fav"] else "", e["uses"] or "",
-                                " | ".join(self.data["tabs"][i]["name"]
-                                           for i in self.also_indices(e)),
-                                e["location"], "" if e["lat"] is None else e["lat"],
-                                "" if e["lon"] is None else e["lon"], e["scope"],
-                                "yes" if e["rel"] else ""])
-        self._set_status(f"Exported to {path}")
+        """Export…: the Import / Export window, on its Export tab."""
+        ImportDialog(self, start="export")
+
+    def open_ai_import(self):
+        ImportDialog(self, mode="ai")
 
     def open_import(self):
         ImportDialog(self)

@@ -8,7 +8,7 @@ import uuid
 
 from .freq import DEFAULT_RIG_MAX, DEFAULT_RIG_MIN
 from .geo import DEFAULT_HOME
-from . import paths
+from . import homeloc, paths
 from .paths import DATA_FILE, OLD_FILE, PKG_DIR
 
 log = logging.getLogger(__name__)
@@ -161,7 +161,9 @@ def upgrade_data(data):
         for t in data.get("tabs", []):  # v9: the ✔ Reliable mark, off for every station
             for e in t.get("entries", []):
                 e.setdefault("rel", False)
-    data["version"] = 9
+    if data.get("version", 2) < 10:
+        data.setdefault("special_lists", [])  # v10: named lists beside My List
+    data["version"] = 10
     return notes
 
 
@@ -170,17 +172,22 @@ def default_data():
     with open(os.path.join(PKG_DIR, "data", "stations_default.json"), encoding="utf-8") as f:
         data = json.load(f)
     data["settings"] = default_settings()
+    homeloc.ensure(data["settings"])
     for t in data["tabs"]:
         t["entries"] = [normalize_entry(e) for e in t["entries"]]
+    data["special_lists"] = []
     return data
 
 
 def default_settings():
     return {"host": "127.0.0.1", "port": 12345,
             "geometry": "1200x700", "rig_min_hz": DEFAULT_RIG_MIN,
-            "rig_max_hz": DEFAULT_RIG_MAX, "sorts": {}, "theme": "system",
+            "rig_max_hz": DEFAULT_RIG_MAX, "sorts": {}, "theme": "light",
             "home_lat": DEFAULT_HOME[0], "home_lon": DEFAULT_HOME[1],
-            "home_label": DEFAULT_HOME[2], "freq_format": "khz"}
+            "home_label": DEFAULT_HOME[2], "freq_format": "khz",
+            "sched_tz": "local",  # schedule times shown in: local / eastern / utc
+            "home_set": False,
+            "follow_rig": True}   # Rig > Follow the rig    # False until the user gives a location (reminder strip)
 
 
 def guess_scope(e, tab_name):
@@ -225,6 +232,41 @@ def tidy_tabs(data):
                 if tid in valid and tid != t["id"] and tid not in seen:
                     seen.append(tid)
             e["also"] = seen
+
+
+NORMAL_LIST = "My List"   # the main list (shown first in the List box)
+
+
+def move_entries(src_tabs, ids, dest_tabs):
+    """Move stations (by id) from one list's tabs to another's, each onto the tab with the
+    same name (made if missing). A station the other list already has (same frequency and
+    name) stays where it is. Returns ({tab name: count moved}, count already there)."""
+    ids = set(ids)
+    dest = {t["name"].lower(): t for t in dest_tabs}
+    have = {(e["freq_hz"], e["name"].strip().lower()) for t in dest_tabs for e in t["entries"]}
+    moved, already = {}, 0
+    for t in src_tabs:
+        keep = []
+        for e in t["entries"]:
+            if e["id"] not in ids:
+                keep.append(e)
+                continue
+            key = (e["freq_hz"], e["name"].strip().lower())
+            if key in have:
+                already += 1
+                keep.append(e)
+                continue
+            target = dest.get(t["name"].lower())
+            if target is None:
+                target = {"name": t["name"], "entries": [], "id": new_id()}
+                dest_tabs.append(target)
+                dest[t["name"].lower()] = target
+            e["also"] = []  # 'also' links point at this list's tabs, not the other's
+            target["entries"].append(e)
+            have.add(key)
+            moved[target["name"]] = moved.get(target["name"], 0) + 1
+        t["entries"] = keep
+    return moved, already
 
 
 def migrate_old(data, old):
@@ -292,15 +334,28 @@ def load_data():
     if moved_from and data is not None and warn is None:
         warn = (f"Your station list was copied from {moved_from} to {paths.DATA_DIR}, "
                 f"where this version keeps it. The old copy was left in place.")
+    raw = data.get("settings", {})
+    if raw and "home_set" not in raw:   # saved before 1.20: they were asked already
+        raw["home_set"] = bool(raw.get("home_asked", True))
     s = default_settings()
-    s.update(data.get("settings", {}))
+    s.update(raw)
+    homeloc.ensure(s)
     data["settings"] = s
     if not data.get("tabs"):
         data["tabs"] = [{"name": "Stations", "entries": []}]
     for t in data["tabs"]:
         t["entries"] = [normalize_entry(e) for e in t.get("entries", [])]
     tidy_tabs(data)
-    data["version"] = 9
+    lists = [L for L in data.get("special_lists", []) if isinstance(L, dict)]
+    for L in lists:
+        L.setdefault("id", new_id())
+        L["name"] = str(L.get("name") or "List")
+        L["tabs"] = [t for t in L.get("tabs", []) if isinstance(t, dict)]
+        for t in L["tabs"]:
+            t["entries"] = [normalize_entry(e) for e in t.get("entries", [])]
+        tidy_tabs(L)
+    data["special_lists"] = lists
+    data["version"] = 10
     return data, warn
 
 

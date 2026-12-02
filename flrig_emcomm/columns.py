@@ -41,7 +41,7 @@ SORTS = {
     "Recently used": lambda ti, p, e: -e["last_used"],
     "Favorites first": lambda ti, p, e: 0 if e["fav"] else 1,
     "Reliable first": lambda ti, p, e: 0 if e["rel"] else 1,
-    "Schedule": lambda ti, p, e: e["sched"].lower(),
+    "Schedule": None,  # in time order, in the zone picked; handled in refresh_view
     "Comments": lambda ti, p, e: e["comment"].lower(),
     "Location": lambda ti, p, e: (e["location"].lower() or "~"),
     "Distance": None,  # needs the home location; handled in refresh_view

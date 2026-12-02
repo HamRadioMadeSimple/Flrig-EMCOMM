@@ -3,12 +3,9 @@
 import queue
 import threading
 import time
-from tkinter import messagebox
 from tkinter import simpledialog
 
-from . import APP_NAME
 from .freq import fmt_khz, fmt_readout
-from .geo import parse_location
 
 
 class RigMixin:
@@ -35,8 +32,13 @@ class RigMixin:
                     v["tree"].set(e["id"], "uses", e["uses"])
             self._persist()
 
+    # "not connected" only after this many missed readings in a row (one a second), so a
+    # busy flrig doesn't flicker it; flrig not running at all (refused) shows at once.
+    MISSES_BEFORE_OFFLINE = 3
+
     def _worker(self):
         last_poll = 0.0
+        misses = 0
         while not self.stop_evt.is_set():
             job = None
             try:
@@ -59,9 +61,13 @@ class RigMixin:
                 last_poll = time.time()
                 try:
                     self.ui_q.put(("status", self.rig.status()))
+                    misses = 0
                 except Exception as ex:
-                    self.rig.xcvr = None
-                    self.ui_q.put(("offline", str(ex)))
+                    misses += 1
+                    if (isinstance(ex, ConnectionRefusedError)
+                            or misses >= self.MISSES_BEFORE_OFFLINE):
+                        self.rig.xcvr = None
+                        self.ui_q.put(("offline", str(ex)))
 
     def _process_ui_queue(self):
         try:
@@ -83,6 +89,7 @@ class RigMixin:
                     self.lbl_mode.config(text=f"{st.get('mode', '')}{bw}")
                     if st["freq"] != old or not was:
                         self._mark_current()
+                        self._follow_rig()
                 elif kind == "offline":
                     if self.connected is not False:
                         self.connected = False
@@ -126,36 +133,6 @@ class RigMixin:
                 self.ui_q.put(("atu", str(ex)))
         threading.Thread(target=run, daemon=True).start()
         self.after(4000, lambda: self.atu_btn.configure(state="normal"))
-
-    def set_home(self, first_start=False):
-        st = self.data["settings"]
-        intro = ("Welcome! Where is your station?\nIt's used to show how far away stations are.\n\n"
-                 if first_start else "Your location, used for station distances.\n\n")
-        text = simpledialog.askstring(
-            "Home location",
-            intro + "Enter your grid square (e.g. FM05)\nor latitude, longitude (e.g. 35.78, -78.64).",
-            parent=self, initialvalue="" if first_start else f"{st['home_lat']:.4f}, {st['home_lon']:.4f}")
-        if first_start:
-            st["home_asked"] = True
-            self._persist()
-        if not text:
-            if first_start:
-                self._set_status("You can set your location any time under Rig > Home location.")
-            return
-        try:
-            lat, lon = parse_location(text)
-        except ValueError:
-            messagebox.showerror(APP_NAME, "That isn't a lat, lon pair or a grid square.")
-            return
-        label = simpledialog.askstring("Home location", "Name for this place (shown in the app):",
-                                       parent=self,
-                                       initialvalue=text.strip() if first_start else st["home_label"])
-        st["home_lat"], st["home_lon"] = lat, lon
-        st["home_label"] = (label or "").strip() or f"{lat:.3f}, {lon:.3f}"
-        self._persist()
-        self.refresh_all()
-        self._show_details()
-        self._set_status(f"Home set to {st['home_label']}. Distances updated.")
 
     # ------------------------------------------------------------ settings
     def connection_settings(self):

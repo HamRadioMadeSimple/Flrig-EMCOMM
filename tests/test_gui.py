@@ -57,7 +57,7 @@ class MainWindow(unittest.TestCase):
         try:
             self.pump(app, 2500)                                  # let it find the rig
             self.assertTrue(app.connected)
-            self.assertIn("7,115.000 kHz", app.lbl_freq.cget("text"))
+            self.assertIn("7115 kHz", app.lbl_freq.cget("text"))
 
             # tune: pick WWV 10 MHz on the Weather & Time tab
             vi = next(i for i, v in enumerate(app.views) if v["label"] == "Weather & Time")
@@ -92,11 +92,145 @@ class MainWindow(unittest.TestCase):
             app.cycle_freq_format()
             self.assertEqual(app.cur_tree().heading("freq")["text"].split()[1], "(MHz)")
             app.set_freq_format("khz")
+
+            # Clear Search: counts the filters, then one click clears them all
+            self.assertEqual(str(app.clear_btn.cget("state")), "disabled")
+            app.search_var.set("wwv")
+            app.reach_var.set("Within 100 mi")
+            app.pick_band("40m")
+            self.assertEqual(app.filter_count(), 3)
+            self.assertIn("(3)", app.clear_btn.cget("text"))
+            self.assertEqual(app.clear_btn.cget("style"), "Clear.TButton")
+            app.clear_filters()
+            self.assertEqual((app.search_var.get(), app.reach_var.get(), app.band_var.get()),
+                             ("", "Any reach", "All bands"))
+            self.assertEqual(str(app.clear_btn.cget("state")), "disabled")
+            self.assertEqual(app.clear_btn.cget("text"), "\u2715 Clear Search")
         finally:
             app.on_close()
         # everything was saved
         loaded, _ = self.stations.load_data()
         self.assertTrue(any(x["freq_hz"] == 15_000_000 for t in loaded["tabs"] for x in t["entries"]))
+
+    def test_busy_flrig(self):
+        """A slow flrig (busy with another program) doesn't flicker 'not connected':
+        two missed readings are ignored, the third shows it, and it comes back by itself."""
+        from flrig_emcomm.app import App
+        app = App()
+        real = app.rig.status
+        fail = {"n": 0}
+
+        def flaky():
+            if fail["n"] > 0:
+                fail["n"] -= 1
+                raise TimeoutError("timed out")
+            return real()
+        try:
+            self.pump(app, 2500)
+            self.assertTrue(app.connected)
+            app.rig.status = flaky
+            fail["n"] = 2
+            self.pump(app, 3500)                 # two misses, then a good reading
+            self.assertEqual(fail["n"], 0)
+            self.assertTrue(app.connected)
+            fail["n"] = 3
+            self.pump(app, 3300)                 # three misses in a row
+            self.assertFalse(app.connected)
+            self.pump(app, 1500)                 # flrig answers again
+            self.assertTrue(app.connected)
+        finally:
+            app.rig.status = real
+            app.on_close()
+
+    def test_import_export_windows(self):
+        """Import / Export: export CSV and Excel, read them back. AI Import: the prompt
+        names the grid square, Check list swaps to the check screen and Back returns."""
+        from tkinter import filedialog
+        from flrig_emcomm.app import App
+        from flrig_emcomm.import_dialog import ImportDialog
+        app = App()
+        saved = filedialog.asksaveasfilename, filedialog.askopenfilename
+        try:
+            self.pump(app, 300)
+            n_all = sum(len(t["entries"]) for t in app.data["tabs"])
+            vi = next(i for i, v in enumerate(app.views) if v["label"] == "Weather & Time")
+            app.go_to_view(vi)
+            n_tab = len(app.data["tabs"][app.views[vi]["tab"]]["entries"])
+
+            # Export tab: whole list as CSV, just this tab as Excel
+            d = ImportDialog(app, start="export")
+            self.assertEqual(d.nb.index(d.nb.select()), 1)
+            self.assertEqual(d.xname_lbl.cget("text"), "Flrig_EMCOMM_My_List.csv")
+            csv_path = os.path.join(self.tmp.name, "out.csv")
+            xlsx_path = os.path.join(self.tmp.name, "out.xlsx")
+            filedialog.asksaveasfilename = lambda **k: csv_path
+            d.do_export()
+            d.v_xwhat.set("tab")
+            d.v_xfmt.set("xlsx")
+            d._export_refresh()
+            self.assertEqual(d.xname_lbl.cget("text"), "Flrig_EMCOMM_My_List_Weather_Time.xlsx")
+            filedialog.asksaveasfilename = lambda **k: xlsx_path
+            d.do_export()
+
+            # Import tab: both files read back as stations that are already in the list
+            for path, n in ((csv_path, n_all), (xlsx_path, n_tab)):
+                filedialog.askopenfilename = lambda **k: path
+                d.open_file()
+                good = [r for r in d.rows if not r["error"]]
+                self.assertEqual(len(good), n)
+                self.assertIn(f"{n} stations found", d.file_lbl.cget("text"))
+            self.assertEqual(d.tree.cget("displaycolumns"),
+                             ("use", "freq", "mode", "band", "name", "dest", "status"))
+
+            # the ☑ header ticks every row, then unticks them all
+            d._check_all()
+            self.assertTrue(all(r["use"] for r in d.rows if not r["error"]))
+            d._check_all()
+            self.assertFalse(any(r["use"] for r in d.rows))
+            # header click sorts, a second click reverses
+            d.sort_by("freq")
+            hz = [d.rows[int(i)]["freq_hz"] for i in d.tree.get_children()]
+            self.assertEqual(hz, sorted(hz))
+            self.assertTrue(d.tree.heading("freq")["text"].endswith("▲"))
+            d.sort_by("freq")
+            self.assertEqual([d.rows[int(i)]["freq_hz"] for i in d.tree.get_children()],
+                             sorted(hz, reverse=True))
+            # + New tab… asks for a name; a tab that doesn't exist yet is marked
+            from tkinter import simpledialog
+            from flrig_emcomm.import_dialog import NEW_TAB
+            ask = simpledialog.askstring
+            simpledialog.askstring = lambda *a, **k: "Fldigi Decode"
+            try:
+                d.v_tab.set(NEW_TAB)
+                d._pick_tab()
+            finally:
+                simpledialog.askstring = ask
+            self.assertEqual(d.v_tab.get(), "Fldigi Decode")
+            first = d.tree.get_children()[0]
+            self.assertTrue(d.tree.set(first, "dest").endswith("(new tab)"))
+            self.assertEqual(d.tree["columns"][-1], "status")
+            d.close()
+
+            # AI Import: own location in the prompt, Check list and Back
+            st = app.data["settings"]
+            st["home_lat"], st["home_lon"], st["home_label"] = 35.78, -78.64, "Base Camp"
+            a = ImportDialog(app, mode="ai")
+            a.v_preset.set("AM Broadcast")
+            a.load_preset()
+            self.assertIn("grid square FM05 (Base Camp)", a.v_topic.get())
+            a.txt.insert("1.0", "Frequency,Mode,Name\n7268 kHz,LSB,Waterway Net\n")
+            a.check()
+            self.pump(app, 100)
+            self.assertFalse(a.ask.winfo_ismapped())
+            self.assertTrue(a.review.winfo_ismapped())
+            self.assertEqual(len(a.rows), 1)
+            a.back()
+            self.pump(app, 100)
+            self.assertTrue(a.ask.winfo_ismapped())
+            a.close()
+        finally:
+            filedialog.asksaveasfilename, filedialog.askopenfilename = saved
+            app.on_close()
 
 
 if __name__ == "__main__":

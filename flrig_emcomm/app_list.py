@@ -4,10 +4,12 @@ import tkinter as tk
 from tkinter import font as tkfont
 from tkinter import ttk
 
+from .bandpills import BC_GROUP, HAM_GROUP, OTHER_GROUP, Pill, band_group, pill_text
 from .columns import ALL_COLS, COLDEFS, COL_SORT, DEFAULT_SORT, SORTS, SORT_COL
 from .freq import FREQ_FMT, band_of, band_rank, fmt_disp, fmt_rig
 from .geo import SCOPES, miles_between
 from .look import fit_on_monitor
+from .schedtime import sort_key as sched_sort_key, zone_label
 
 
 class ListMixin:
@@ -136,9 +138,33 @@ class ListMixin:
         return all(t in hay for t in terms)
 
     def is_filtering(self):
+        return self.filter_count() > 0
+
+    def filter_count(self):
+        """How many of Search, Reach and the band pill are narrowing the list."""
         return (bool(self.search_var.get().strip())
-                or self.band_var.get() not in ("", "All bands")
-                or self.reach_var.get() not in ("", "Any reach"))
+                + (self.band_var.get() not in ("", "All bands"))
+                + (self.reach_var.get() not in ("", "Any reach")))
+
+    def clear_filters(self):
+        """Clear Search: empty Search, Reach back to Any reach, the band back to All.
+        The list, the tab and the sort order stay as they are."""
+        if not self.filter_count():
+            return
+        self.band_var.set("All bands")
+        self.reach_var.set("Any reach")
+        if self.search_var.get():
+            self.search_var.set("")      # refreshes the list
+        else:
+            self.refresh_all()
+
+    def _update_clear_btn(self):
+        if not hasattr(self, "clear_btn"):
+            return
+        n = self.filter_count()
+        self.clear_btn.configure(text=f"\u2715 Clear Search ({n})" if n else "\u2715 Clear Search",
+                                 style="Clear.TButton" if n else "TButton",
+                                 state="normal" if n else "disabled")
 
     def get_sort(self, key):
         srt = self.data["settings"]["sorts"].get(key) or DEFAULT_SORT.get(key) \
@@ -177,7 +203,7 @@ class ListMixin:
     # ------------------------------------------------------------ rendering
     def _values(self, ti, e):
         return ("★" if e["fav"] else "☆", "✔" if e["rel"] else "·", fmt_disp(e["freq_hz"]), e["mode"], e["bw"] or "",
-                band_of(e["freq_hz"]), self.dist_text(e), e["location"], e["name"], e["sched"],
+                band_of(e["freq_hz"]), self.dist_text(e), e["location"], e["name"], self.sched_text(e),
                 e["comment"],
                 self.tabs_text(e), e["uses"] or "")
 
@@ -205,7 +231,11 @@ class ListMixin:
         rows = [r for r in self.rows_for(v) if self.matches(r[0], r[2])]
         total = len(self.rows_for(v))
         name, rev = self.get_sort(v["key"])
-        keyf = SORTS[name] or (lambda ti, p, e: self.dist(e) if self.dist(e) is not None else 1e9)
+        if name == "Schedule":   # day of the week, then time (as shown), not A to Z
+            tz = self.data["settings"].get("sched_tz", "local")
+            keyf = lambda ti, p, e: sched_sort_key(e["sched"], tz)  # noqa: E731
+        else:
+            keyf = SORTS[name] or (lambda ti, p, e: self.dist(e) if self.dist(e) is not None else 1e9)
         if name == "Custom order" and v["kind"] in ("fav", "all"):
             order = {eid: n for n, eid in
                      enumerate(self.data["settings"].get("view_orders", {}).get(v["key"], []))}
@@ -234,12 +264,60 @@ class ListMixin:
     def refresh_all(self, keep=None):
         self.reindex()
         bands = sorted({band_of(e["freq_hz"]) for _, e in self.by_id.values()}, key=band_rank)
-        self.band_cb.config(values=["All bands"] + bands)
         if self.band_var.get() not in ["All bands"] + bands:
             self.band_var.set("All bands")
+        self._update_band_buttons(bands)
         for vi in range(len(self.views)):
             self.refresh_view(vi, keep=keep if vi == self.cur_vi() else None)
         self._update_status_count()
+        self._update_clear_btn()
+
+    def _update_band_buttons(self, bands):
+        """The band row under the tabs: round pills, one click shows one band (the same
+        filter as the Band box). Ham bands, then broadcast bands, then any others; only
+        the bands in the list being shown. The picked one is tinted blue."""
+        if not hasattr(self, "_pill_font"):
+            return  # the theme isn't set up yet; apply_theme builds the row
+        groups = {}
+        for name in bands:
+            groups.setdefault(band_group(name), []).append(name)
+        want = ["All bands"] + [n for g in (HAM_GROUP, BC_GROUP, OTHER_GROUP)
+                                for n in groups.get(g, [])]
+        if list(self._band_btns) != want:
+            for child in self.bandbar.winfo_children():
+                child.destroy()
+            self._band_btns = {}
+            first = True
+            for group in (HAM_GROUP, BC_GROUP, OTHER_GROUP):
+                names = groups.get(group, [])
+                if not names and not (first and group == HAM_GROUP):
+                    continue
+                if not first:
+                    tk.Frame(self.bandbar, width=2, height=20,
+                             bg=self.pal["muted"]).pack(side="left", padx=(6, 10))
+                ttk.Label(self.bandbar, text=group if groups.get(HAM_GROUP) or group != HAM_GROUP
+                          else "Band", style="Key.TLabel").pack(side="left", padx=(0, 6))
+                for name in (["All bands"] if first else []) + names:
+                    pill = Pill(self.bandbar, "All" if name == "All bands" else pill_text(name),
+                                lambda n=name: self.pick_band(n), self._pill_font,
+                                self.pal["bg"], self._theme_name, all_pill=name == "All bands")
+                    pill.pack(side="left", padx=(0, 4))
+                    self._band_btns[name] = pill
+                first = False
+        cur = self.band_var.get() or "All bands"
+        for name, pill in self._band_btns.items():
+            pill.set_picked(name == cur)
+
+    def _restyle_band_pills(self):
+        """After a theme or text-size change: rebuild the pills in the new colours."""
+        if hasattr(self, "bandbar") and hasattr(self, "by_id"):
+            self._band_btns = {"rebuild": None}
+            self._update_band_buttons(sorted(
+                {band_of(e["freq_hz"]) for _, e in self.by_id.values()}, key=band_rank))
+
+    def pick_band(self, name):
+        self.band_var.set(name)
+        self.refresh_all()
 
     def _mark_current(self):
         rs = self.rig_station() if self.views else None
@@ -265,6 +343,37 @@ class ListMixin:
         matches = [e for _, e in self.by_id.values() if abs(e["freq_hz"] - hz) < 10]
         matches.sort(key=lambda e: (e["id"] not in cur_ids, -e["last_used"]))
         return matches[0] if matches else None
+
+    def _follow_rig(self):
+        """Rig > Follow the rig: when the radio itself is tuned onto a saved station, show
+        that station in the list. Not after Launch (it's already highlighted), not while
+        typing in Search, never clearing filters or taking the keyboard focus."""
+        if not self.data["settings"].get("follow_rig", True) or not self.views:
+            return
+        e = self.rig_station()
+        if e is None or e["id"] == getattr(self, "_followed_id", None):
+            return
+        self._followed_id = e["id"]
+        if self.last_tuned and self.last_tuned[0] == e["id"]:
+            return   # you launched it from the list
+        if self.focus_get() is self.search_entry:
+            return
+        home = self.data["tabs"][self.by_id[e["id"]][0]]["name"]
+        own = [i for i, v in enumerate(self.views) if v["key"] == home]
+        for vi in [self.cur_vi()] + own + list(range(len(self.views))):   # here, its tab, any
+            tree = self.views[vi]["tree"]
+            if tree.exists(e["id"]):
+                if vi != self.cur_vi():
+                    self.nb.select(vi)
+                tree.selection_set(e["id"])
+                tree.focus(e["id"])
+                tree.see(e["id"])
+                self._show_details()
+                return
+
+    def toggle_follow_rig(self):
+        self.data["settings"]["follow_rig"] = self.follow_var.get()
+        self._persist()
 
     def goto_rig_station(self, ev=None):
         """Jump the list back to the station that's on the rig right now."""
@@ -411,8 +520,11 @@ class ListMixin:
             return
         ti, e = self.by_id[fid]
         parts = [f"{e['name'] or 'Station'} — {fmt_disp(e['freq_hz'], unit=True)} {e['mode']}"]
+        if self.is_shared(e):   # right after the name, so it's easy to see
+            parts.append(f"🔗 On tabs: {self.tabs_text(e, mark_home=True)}")
         if e["sched"]:
-            parts.append(f"🕘 {e['sched']}")
+            shown = self.sched_text(e)
+            parts.append(f"🕘 {shown}" + (f"  (as listed: {e['sched']})" if shown != e["sched"] else ""))
         if e["comment"]:
             parts.append(e["comment"])
         place = " · ".join(x for x in (e["location"], self.dist_text(e) and
@@ -420,8 +532,6 @@ class ListMixin:
                                          e["scope"]) if x)
         if place:
             parts.append(f"📍 {place}")
-        if self.is_shared(e):
-            parts.append(f"🔗 On tabs: {self.tabs_text(e, mark_home=True)}")
         self.details.configure(text="     ".join(parts))
 
     def _on_view_changed(self, ev):
@@ -456,4 +566,7 @@ class ListMixin:
         head = COLDEFS[col][0].upper()
         if col == "freq":
             return "FREQ " + ("(kHz)" if FREQ_FMT["value"] == "khz" else "(MHz)")
+        if col == "sched":
+            tz = self.data["settings"].get("sched_tz", "local")
+            return "SCHEDULE (" + ("EASTERN" if tz == "eastern" else zone_label(tz)) + ")"
         return head

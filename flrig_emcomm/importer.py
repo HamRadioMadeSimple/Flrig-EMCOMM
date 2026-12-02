@@ -3,7 +3,7 @@
 import csv
 import re
 
-from .freq import band_of, fmt_khz, parse_bw, parse_freq_to_hz
+from .freq import DEFAULT_MODES, band_of, fmt_khz, parse_bw, parse_freq_to_hz
 from .geo import norm_scope, to_float
 
 
@@ -104,19 +104,22 @@ def build_ai_prompt(topic, preset=None):
 
 
 FIELD_ALIASES = {
-    "name": ("name", "station", "station name", "call", "call sign", "callsign", "call_sign"),
+    "name": ("name", "station", "station name", "call", "call sign", "callsign", "call_sign",
+             "net name", "net", "net / station"),
     "freq": ("frequency", "freq", "frequency_khz", "frequency_mhz", "freq_mhz", "freq_khz",
              "frequency (mhz)", "frequency (khz)", "dial", "dial frequency"),
     "mode": ("mode",),
     "bw": ("bw", "bandwidth", "filter"),
-    "sched": ("schedule", "hours", "time", "times", "day/time", "days"),
-    "comment": ("comment", "comments", "notes", "note", "description"),
-    "genre": ("genre", "format", "type"),
+    "sched": ("schedule", "hours", "time", "times", "day/time", "days", "day(s) & time",
+              "day(s) and time", "day & time", "days & times", "net time", "schedule / window"),
+    "comment": ("comment", "comments", "notes", "note", "description",
+                "general info & operating notes", "operating notes", "info", "details"),
+    "genre": ("genre", "format", "type", "digital mode(s)", "digital modes", "category"),
     "location": ("location", "city", "city of license", "qth", "transmitter"),
     "lat": ("lat", "latitude"),
     "lon": ("lon", "lng", "long", "longitude"),
     "scope": ("scope", "reach", "coverage"),
-    "tab": ("tab", "category"),
+    "tab": ("tab",),
     "fav": ("favorite", "fav", "favourite"),
     "rel": ("reliable", "go-to", "goto"),
     "also": ("also_on",),
@@ -355,6 +358,16 @@ def _guess_mode(mode, freq_hz):
     """Tidy the AI's mode names; fill a missing mode from the band."""
     if mode in ("WFM", "FM-W", "NFM"):
         return "FM"
+    if mode in DEFAULT_MODES:
+        return mode
+    first = re.split(r"[\s,/(]+", mode)[0] if mode else ""
+    if first in ("VOICE", "SSB", "PHONE") and freq_hz:     # a kind of net, not a radio mode
+        return "LSB" if freq_hz < 10_000_000 else "USB"
+    if first in ("DATA", "DIGITAL", "DIGI", "RTTY", "PSK31", "JS8", "JS8CALL", "FT8", "FT4",
+                 "OLIVIA", "PACKET", "WINLINK", "VARA", "ALE", "MT63", "CONTESTIA"):
+        return "USB-D"
+    if first in ("CW", "AM", "FM", "USB", "LSB") and mode != first and "-" not in mode:
+        return first                                      # 'CW (slow)', 'USB / 1000 Hz'
     if not mode and freq_hz:
         b = band_of(freq_hz)
         return "FM" if b == "FM BC" else ("AM" if b.endswith("BC") else "USB")

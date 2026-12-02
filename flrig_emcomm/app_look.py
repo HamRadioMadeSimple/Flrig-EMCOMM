@@ -1,26 +1,71 @@
 """Themes, text size and frequency display format."""
 
 import tkinter as tk
+from tkinter import font as tkfont
 
 from . import look
 from .columns import ALL_COLS, COLDEFS
 from .freq import FREQ_FMT, FREQ_FORMATS, fmt_readout
 from .look import THEMES, fit_on_monitor, set_titlebar_dark, windows_prefers_dark
+from .schedtime import TARGETS as SCHED_TARGETS, convert
 
 
 class LookMixin:
     # ------------------------------------------------------------ theme
     def resolve_theme(self):
-        t = self.data["settings"].get("theme", "system")
+        """Light or Dark. Lists from before 1.21 may say "system": that is decided once
+        (from Windows' own setting) and then kept as Light or Dark."""
+        st = self.data["settings"]
+        t = st.get("theme", "light")
         if t not in THEMES:
-            t = "dark" if windows_prefers_dark() else "light"
+            t = st["theme"] = "dark" if windows_prefers_dark() else "light"
         return t
 
     def set_theme(self, value):
         self.data["settings"]["theme"] = value
         self.theme_var.set(value)
         self._persist()
+        # keep the window exactly where and how big it is: re-theming the title bar on
+        # Windows hides and re-shows the window, which used to change its size
+        zoomed = self.state() == "zoomed"
+        geom = self.geometry()
         self.apply_theme()
+        self.update_idletasks()
+        if zoomed:
+            self.state("zoomed")
+        else:
+            self.geometry(geom)
+
+    def _draw_theme_switch(self):
+        """Header switch: '☀ Light | ☾ Dark', the theme in use filled in white."""
+        c = self.theme_switch
+        dark = self.resolve_theme() == "dark"
+        font = tkfont.Font(font=self._pill_font)
+        halves = ("\u2600 Light", "\u263e Dark")
+        hw = max(font.measure(t) for t in halves) + 26
+        h = font.metrics("linespace") + 12
+        w = hw * 2
+        c.configure(width=w + 4, height=h + 4, bg=self.pal["hdr"])
+        c.delete("all")
+        r = h / 2
+
+        def pill(x0, x1, **kw):
+            pts = [x0 + r, 2, x1 - r, 2, x1, 2, x1, 2 + r, x1, h + 2 - r, x1, h + 2,
+                   x1 - r, h + 2, x0 + r, h + 2, x0, h + 2, x0, h + 2 - r, x0, 2 + r, x0, 2]
+            c.create_polygon(pts, smooth=True, splinesteps=12, **kw)
+        pill(2, w + 2, fill=self.pal["hdr"], outline="#e6edf3", width=2)
+        on = (hw + 2, w + 2) if dark else (2, hw + 2)
+        pill(*on, fill="#e6edf3", outline="#e6edf3", width=2)
+        for i, t in enumerate(halves):
+            picked = (i == 1) == dark
+            c.create_text(2 + hw * i + hw / 2, h / 2 + 2, text=t, font=font,
+                          fill="#0d1117" if picked else "#e6edf3")
+        self._switch_half = hw + 2
+
+    def _on_theme_switch(self, ev):
+        want = "dark" if ev.x > self._switch_half else "light"
+        if want != self.resolve_theme():
+            self.set_theme(want)
 
     def set_text_size(self, value):
         self.data["settings"]["ui_scale"] = value
@@ -48,8 +93,24 @@ class LookMixin:
         name = next(lbl for lbl, val in FREQ_FORMATS if val == value)
         self._set_status(f"Frequency display: {name.split('(')[0].strip()}")
 
+    def sched_text(self, e):
+        """The station's schedule with its times in the zone the user picked."""
+        return convert(e["sched"], self.data["settings"].get("sched_tz", "local"))
+
+    def set_sched_tz(self, value):
+        """Show schedule times in the user's own zone, Eastern (as typed) or UTC."""
+        self.data["settings"]["sched_tz"] = value
+        self.sched_tz_var.set(value)
+        self._persist()
+        for v in self.views:
+            v["tree"].heading("sched", text=self._heading("sched"))
+        self.refresh_all()
+        self._show_details()
+        name = dict(SCHED_TARGETS)[value]
+        self._set_status(f"Schedule times: {name} ({self._heading('sched').split('(')[1].rstrip(')')})")
+
     def cycle_freq_format(self):
-        """Click the big readout: kHz -> MHz -> Rig style -> kHz."""
+        """Click the big readout: kHz <-> MHz."""
         order = [val for _, val in FREQ_FORMATS]
         self.set_freq_format(order[(order.index(FREQ_FMT["value"]) + 1) % len(order)])
 
@@ -68,6 +129,7 @@ class LookMixin:
     def apply_theme(self):
         name = self.resolve_theme()
         p = self.pal = THEMES[name]
+        self._theme_name = name
         st = self.style
         st.theme_use("clam")
         k = self.data["settings"].get("ui_scale", 100) / 100
@@ -95,7 +157,9 @@ class LookMixin:
         for sty, bg_, fg_, act in (("Go", "go", "go_fg", "go_act"),
                                    ("Stop", "stop", "stop_fg", "stop_act"),
                                    ("Warn", "warn", "warn_fg", "warn_act"),
-                                   ("Info", "info", "info_fg", "info_act")):
+                                   ("Info", "info", "info_fg", "info_act"),
+                                   ("AI", "ai", "ai_fg", "ai_act"),
+                                   ("Clear", "clear", "clear_fg", "clear_act")):
             st.configure(f"{sty}.TButton", background=p[bg_], foreground=p[fg_],
                          bordercolor=p[bg_], lightcolor=p[bg_], darkcolor=p[bg_], font=bold)
             st.map(f"{sty}.TButton",
@@ -124,8 +188,17 @@ class LookMixin:
                    selectforeground=[("readonly", "!focus", p["fg"])],
                    background=[("active", p["active"])],
                    bordercolor=[("focus", p["select"])])
-        st.configure("Search.TEntry", padding=5)
-        self.option_add("*TCombobox*Listbox.font", ui)
+        st.configure("Search.TEntry", padding=(5, 5, 26, 5))   # room for the ✕ inside
+        if hasattr(self, "search_clear"):
+            self.search_clear.configure(bg=p["input"], fg=p["muted"], font=bold)
+        if hasattr(self, "home_chip"):
+            self.home_chip.configure(bg=p["bg"])
+            self._draw_home_chip()
+        # every drop-down, here and in the Import / Edit windows: bold, easier to read
+        self.option_add("*TCombobox.font", bold)
+        self.option_add("*TCombobox*Listbox.font", bold)
+        self._pill_font = tkfont.Font(font=f(9.5, face=look.UI_BOLD))
+        self._restyle_band_pills()
 
         # station table
         st.configure("Treeview", background=p["field"], fieldbackground=p["field"],
@@ -149,6 +222,12 @@ class LookMixin:
                      bordercolor=p["border"], lightcolor=p["button"], darkcolor=p["button"])
         st.map("Tab.TButton", background=[("pressed", p["active"]), ("active", p["active"])],
                lightcolor=[("active", p["active"])], darkcolor=[("active", p["active"])])
+        # "+ New tab": tab-button size, ATU Tune gold
+        st.configure("TabAdd.TButton", background=p["warn"], foreground=p["warn_fg"],
+                     font=f(10.5, face=look.UI_BOLD), padding=(11, 6), width=-2,
+                     bordercolor=p["warn"], lightcolor=p["warn"], darkcolor=p["warn"])
+        st.map("TabAdd.TButton", background=[("pressed", p["warn_act"]), ("active", p["warn_act"])],
+               lightcolor=[("active", p["warn_act"])], darkcolor=[("active", p["warn_act"])])
         st.configure("TabSel.TButton", background=p["select"], foreground="#ffffff",
                      font=f(10.5, face=look.UI_BOLD), padding=(11, 6), width=-2,
                      bordercolor=p["select"], lightcolor=p["select"], darkcolor=p["select"])
@@ -167,6 +246,8 @@ class LookMixin:
 
         # labels
         st.configure("Key.TLabel", font=f(10, face=look.UI_BOLD))
+        # "List:" while a named list (not My List) is shown
+        st.configure("Special.TLabel", foreground=p["accent"], font=f(10, face=look.UI_BOLD))
         st.configure("Muted.TLabel", foreground=p["muted"], font=f(9.5, face=look.UI_BOLD))
         st.configure("Accent.TLabel", foreground=p["accent"], font=f(11))
         st.configure("Big.TLabel", font=f(13, face=look.UI_BOLD))
@@ -225,10 +306,10 @@ class LookMixin:
                             activeforeground=p["selfg"], selectcolor=p["fg"])
             except tk.TclError:
                 pass
-        for cb in (self.band_cb, self.reach_cb, self.sort_cb):
+        for cb in (self.list_cb, self.reach_cb, self.sort_cb):
             try:
                 pd = self.tk.call("ttk::combobox::PopdownWindow", cb)
-                self.tk.call(f"{pd}.f.l", "configure", "-background", p["input"],
+                self.tk.call(f"{pd}.f.l", "configure", "-font", bold, "-background", p["input"],
                              "-foreground", p["fg"], "-selectbackground", p["select"],
                              "-selectforeground", p["selfg"])
             except tk.TclError:
@@ -237,9 +318,10 @@ class LookMixin:
             self._style_tree(v["tree"])
             for col in ALL_COLS:
                 v["tree"].column(col, width=round(COLDEFS[col][1] * k))
-        for w in (self.band_cb, self.reach_cb, self.sort_cb, self.search_entry):
-            w.configure(font=ui)
-        self.theme_btn.configure(text="☀ Light" if name == "dark" else "☾ Dark")
+        for w in (self.list_cb, self.reach_cb, self.sort_cb):
+            w.configure(font=bold)      # bold: the plain font looked faint on Windows
+        self.search_entry.configure(font=ui)
+        self._draw_theme_switch()
         if hasattr(self, "size_var"):
             self.size_var.set(self.data["settings"].get("ui_scale", 100))
         set_titlebar_dark(self, name == "dark")

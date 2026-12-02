@@ -1,5 +1,5 @@
-"""The app icon: pictures in the assets folder, copied next to the program when needed
-(Windows shortcuts use Icon.ico, Linux menus and desktops use Icon.png)."""
+"""The app icon: pictures in the assets folder. On Windows Icon.ico is copied into the data
+folder for the window icon; the installers make the desktop and menu icons."""
 
 import logging
 import os
@@ -26,11 +26,6 @@ def _copy_next_to_app(src, name):
             log.warning("Could not write %s", path, exc_info=True)
             return None
     return path
-
-
-def ensure_png_file():
-    """Write Icon.png next to the program (Linux menus and desktop use it)."""
-    return _copy_next_to_app(icon_path(256), "Icon.png")
 
 
 def ensure_icon_file():

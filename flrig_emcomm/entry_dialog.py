@@ -81,7 +81,9 @@ class EntryDialog(tk.Toplevel):
         self._sync_also()
         ttk.Label(frm, style="Muted.TLabel", justify="left",
                   text="Frequency: 7268 or 680 (kHz), or 7.268 / 101.5 (MHz). Leave BW blank to keep\n"
-                       "the rig's filter. Coordinates: lat, lon (35.78, -78.64) or a grid square (FM05)."
+                       "the rig's filter. Coordinates: lat, lon (35.78, -78.64) or a grid square (FM05).\n"
+                       "Schedule times are Eastern unless you add a zone (21:00 UTC, 6 PM PT); the list\n"
+                       "shows them in the time zone picked under Station > Schedule times."
                   ).grid(row=len(rows), column=0, columnspan=2, sticky="w", pady=(8, 0))
 
         btns = ttk.Frame(frm)

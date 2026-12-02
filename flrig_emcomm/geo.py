@@ -6,7 +6,9 @@ import re
 
 SCOPES = ["Local", "State", "Region", "National", "International"]
 DIST_CHOICES = [5, 10, 15, 25, 50, 100]
-DEFAULT_HOME = (35.7796, -78.6382, "Raleigh, NC")
+# Used only until the user sets their own location: Lebanon, Kansas, the middle of the
+# lower 48 states, so distances are roughly right anywhere in the US.
+DEFAULT_HOME = (39.8283, -98.5795, "Lebanon, KS")
 
 
 def miles_between(lat1, lon1, lat2, lon2):
@@ -30,6 +32,17 @@ def grid_to_latlon(grid):
         lon += 1
         lat += 0.5
     return lat, lon
+
+
+def latlon_to_grid(lat, lon, chars=4):
+    """Maidenhead grid square for a position: 'FM05' (4) or 'FM05sr' (6)."""
+    lon = min(max(lon + 180, 0), 359.9999)
+    lat = min(max(lat + 90, 0), 179.9999)
+    g = chr(65 + int(lon // 20)) + chr(65 + int(lat // 10))
+    g += str(int(lon % 20 // 2)) + str(int(lat % 10))
+    if chars >= 6:
+        g += chr(97 + int(lon % 2 * 12)) + chr(97 + int(lat % 1 * 24))
+    return g
 
 
 def parse_location(text):

@@ -9,7 +9,7 @@
 ; left in place, and the app copies it to %APPDATA% on first start).
 
 #ifndef AppVersion
-  #define AppVersion "1.19"
+  #define AppVersion "1.21"
 #endif
 
 [Setup]

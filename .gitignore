@@ -24,3 +24,6 @@ AppDir/
 build_log.txt
 *.AppImage
 *.exe
+
+# FlrigEMCOMM.bat test runs keep their own copy of the station list here
+test_data/

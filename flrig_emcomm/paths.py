@@ -35,6 +35,10 @@ elif LINUX:
                             or os.path.join(HOME, ".local", "share"), "flrig-emcomm")
 else:
     DATA_DIR = APP_DIR
+# FlrigEMCOMM.bat (running from the code) points this at its own test folder, so a
+# test run never changes the list your installed copy uses.
+if os.environ.get("FLRIG_EMCOMM_DATA"):
+    DATA_DIR = os.path.abspath(os.environ["FLRIG_EMCOMM_DATA"])
 DATA_FILE = os.path.join(DATA_DIR, "flrig_stations.json")
 OLD_FILE = os.path.join(APP_DIR, "flrig_freqs.json")  # v1 list, imported once
 LOG_FILE = os.path.join(DATA_DIR, "flrig_emcomm.log")
