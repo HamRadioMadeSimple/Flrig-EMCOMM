@@ -8,6 +8,7 @@ import sys
 import unittest
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))   # fake_flrig
 
 from flrig_emcomm import freq, geo, importer, stations  # noqa: E402
 
@@ -429,3 +430,56 @@ class HomeAndPortable(unittest.TestCase):
                 stations.DATA_FILE = old
         self.assertTrue(data["settings"]["home_set"])                # no reminder for existing users
         self.assertEqual(data["settings"]["saved_home"]["label"], data["settings"]["home_label"])
+
+
+class RigModeNames(unittest.TestCase):
+    """A station's mode is sent under the connected rig's own name (FT-891 field report,
+    2026-12-04: USB-D stations stayed in USB)."""
+
+    def test_names(self):
+        from flrig_emcomm.rig import rig_mode
+        from fake_flrig import FT891_MODES, IC7300_MODES
+        for saved, ft in (("USB-D", "DATA-U"), ("LSB-D", "DATA-L"), ("FM-D", "DATA-FM"),
+                          ("CW", "CW-U"), ("CW-R", "CW-L"), ("RTTY", "RTTY-L"),
+                          ("RTTY-R", "RTTY-U"), ("USB", "USB"), ("AM", "AM")):
+            self.assertEqual(rig_mode(saved, FT891_MODES), ft)
+        # and back: a station saved on the FT-891 tunes the IC-7300 correctly
+        self.assertEqual(rig_mode("DATA-U", IC7300_MODES), "USB-D")
+        self.assertEqual(rig_mode("usb-d", IC7300_MODES), "USB-D")
+        self.assertEqual(rig_mode("USB-D", []), "USB-D")          # rig's list unknown
+        self.assertEqual(rig_mode("WFM", FT891_MODES), "FM")      # nearest it has
+        # other radios' names (mode lists from flrig's source)
+        k3 = ["LSB", "USB", "CW", "FM", "AM", "DATA", "CW-R", "DATA-R"]
+        ft817 = ["LSB", "USB", "CW", "CW-R", "AM", "FM", "DIG", "PKT"]
+        ts2000 = ["LSB", "USB", "CW", "FM", "AM", "FSK", "CW-R", "FSK-R"]
+        ft1000 = ["LSB", "USB", "CW2.4", "CW500", "AM6.0", "AM2.4", "FM1", "FM2", "RTTY(L)",
+                  "RTTY(U)", "PKT(L)", "PKT(FM)"]
+        self.assertEqual((rig_mode("USB-D", k3), rig_mode("LSB-D", k3)), ("DATA", "DATA-R"))
+        self.assertEqual((rig_mode("USB-D", ft817), rig_mode("FM-D", ft817)), ("DIG", "PKT"))
+        self.assertEqual((rig_mode("USB-D", ts2000), rig_mode("RTTY", ts2000)), ("USB", "FSK"))
+        self.assertEqual((rig_mode("CW", ft1000), rig_mode("AM", ft1000), rig_mode("FM", ft1000)),
+                         ("CW2.4", "AM6.0", "FM1"))
+        self.assertEqual(rig_mode("LSB-D", ft1000), "PKT(L)")
+        self.assertEqual(rig_mode("FM", ["LSB", "USB", "CW"]), "FM")   # no FM at all: as saved
+
+    def test_tune_ft891(self):
+        import fake_flrig
+        from flrig_emcomm.rig import Flrig
+        srv = fake_flrig.start(port=12395)
+        saved = dict(fake_flrig.state)
+        try:
+            fake_flrig.state.update(xcvr="FT-891", modes=fake_flrig.FT891_MODES, mode="USB")
+            rig = Flrig("127.0.0.1", 12395)
+            self.assertEqual(rig.tune(7_115_000, "USB-D", 3000), [])
+            self.assertEqual(fake_flrig.state["mode"], "DATA-U")
+            # another radio on the same address: the list is fetched again
+            fake_flrig.state.update(xcvr="IC-7300", modes=fake_flrig.IC7300_MODES)
+            rig.set_address("127.0.0.1", 12395)
+            rig.tune(7_115_000, "DATA-U", 3000)
+            self.assertEqual(fake_flrig.state["mode"], "USB-D")
+            self.assertIn("this rig has no DV mode", rig.tune(7_115_000, "DV"))
+        finally:
+            fake_flrig.state.clear()
+            fake_flrig.state.update(saved)
+            srv.shutdown()
+            srv.server_close()

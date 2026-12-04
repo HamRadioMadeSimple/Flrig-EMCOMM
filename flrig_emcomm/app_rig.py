@@ -67,6 +67,7 @@ class RigMixin:
                     if (isinstance(ex, ConnectionRefusedError)
                             or misses >= self.MISSES_BEFORE_OFFLINE):
                         self.rig.xcvr = None
+                        self.rig.modes = []
                         self.ui_q.put(("offline", str(ex)))
 
     def _process_ui_queue(self):
