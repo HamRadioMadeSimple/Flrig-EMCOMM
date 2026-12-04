@@ -7,6 +7,8 @@ Double-click a station and <a href="http://www.w1hkj.org/">flrig</a> sets the fr
 
 <p align="center"><b><a href="../../releases/latest">⬇ Download for Windows or Linux</a></b></p>
 
+<p align="center"><b>Download:</b> <a href="https://github.com/HamRadioMadeSimple/Flrig-EMCOMM/releases/latest">Releases page</a> · <b>Guides:</b> <a href="docs">docs</a> · <b>Video:</b> <a href="https://youtu.be/0d19R0u-9FM">Flrig EMCOMM on YouTube</a> · <b>Website:</b> <a href="https://hamradiomadesimple.github.io/">hamradiomadesimple.github.io</a></p>
+
 ![Flrig EMCOMM, dark theme](images/screenshot_dark.png)
 
 ## What it does
